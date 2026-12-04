@@ -265,8 +265,9 @@ fn hero(d: &mut Draw, area: &mut Rect, v: &View, live: &Live, s: &Scale) {
         let title = match (&idle_text, session) {
             (Some((t, _)), _) => t.clone(),
             (None, Some(sess)) if all_done => match live.changed().len() {
+                0 if !sess.title.is_empty() => sess.title.clone(),
                 0 if live.tools > 0 => format!("{} tool calls", live.tools),
-                0 => if sess.title.is_empty() { "Claude is idle".to_string() } else { sess.title.clone() },
+                0 => "Claude is idle".to_string(),
                 1 => "Changed 1 file".to_string(),
                 k => format!("Changed {k} files"),
             },
@@ -274,9 +275,9 @@ fn hero(d: &mut Draw, area: &mut Rect, v: &View, live: &Live, s: &Scale) {
                 .steps
                 .get(live.current())
                 .map(|s| s.text.clone())
-                .or_else(|| (!sess.title.is_empty() && !live.is_working).then(|| sess.title.clone()))
-                .or_else(|| live.now_act().map(|a| format!("{} {}", a.verb, a.target)))
+                // The session's own name; the current tool is already on the now-line.
                 .or_else(|| (!sess.title.is_empty()).then(|| sess.title.clone()))
+                .or_else(|| live.now_act().map(|a| format!("{} {}", a.verb, a.target)))
                 .unwrap_or_else(|| "Claude is idle".to_string()),
             (None, None) => String::new(),
         };

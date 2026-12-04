@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-04)
+
+- The title shows the session's own name when there's no plan, instead of repeating the current tool.
+- The optional hook runs asynchronously, so Claude Code never waits for it.
+- The Acrylic and Mica background options are hidden from Settings: they didn't show through on the card yet.
+
 ## 0.1.0 (2026-12-04)
 
 First release.

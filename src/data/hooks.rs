@@ -141,7 +141,8 @@ pub fn with_hook(mut settings: Value, command: &str) -> Value {
         let arr = list.as_array_mut().unwrap();
         let present = arr.iter().any(|group| group["hooks"].as_array().is_some_and(|h| h.iter().any(is_ours)));
         if !present {
-            arr.push(json!({ "hooks": [{ "type": "command", "command": command, "timeout": 5 }] }));
+            // async: Claude Code never waits on it, so tool calls aren't slowed.
+            arr.push(json!({ "hooks": [{ "type": "command", "command": command, "async": true, "timeout": 5 }] }));
         }
     }
     settings
@@ -200,6 +201,7 @@ mod tests {
         });
         let added = with_hook(settings.clone(), "\"C:\\x\\claude-pulse.exe\" --hook");
         assert_eq!(added["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(added["hooks"]["Stop"][1]["hooks"][0]["async"], true);
         assert!(added["hooks"]["PermissionRequest"].is_array());
         let twice = with_hook(added.clone(), "\"C:\\x\\claude-pulse.exe\" --hook");
         assert_eq!(twice, added, "installing twice changes nothing");

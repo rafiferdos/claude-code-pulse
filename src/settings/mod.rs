@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke};
 
 use crate::card::theme::{Tokens, PLAN};
-use crate::config::{self, Backdrop, Celebration, Config, FullscreenMode, LaunchMode, Mascot, MotionPreset, ThemeChoice, WindowMode};
+use crate::config::{self, Celebration, Config, FullscreenMode, LaunchMode, Mascot, MotionPreset, ThemeChoice, WindowMode};
 use crate::data::model::Source;
 use crate::data::{Feed, FeedSettings};
 use crate::layout::model::TierId;
@@ -250,15 +250,6 @@ impl Settings {
                 ui.horizontal(|ui| {
                     for (t, l) in [(ThemeChoice::System, "System"), (ThemeChoice::Light, "Light"), (ThemeChoice::Dark, "Dark")] {
                         ch |= ui.selectable_value(&mut c.theme, t, l).changed();
-                    }
-                });
-                ch
-            });
-            changed |= row(ui, "Background", "Acrylic and Mica let the desktop show through (Windows 11). Reopen the card to apply.", |ui| {
-                let mut ch = false;
-                ui.horizontal(|ui| {
-                    for (b, l) in [(Backdrop::Solid, "Solid"), (Backdrop::Acrylic, "Acrylic"), (Backdrop::Mica, "Mica")] {
-                        ch |= ui.selectable_value(&mut c.backdrop, b, l).changed();
                     }
                 });
                 ch
