@@ -47,12 +47,16 @@ pub enum Cmd {
     Menu(u32),
     /// The window's double click (open the session).
     Open,
+    /// A press on a docked card's empty area (brings a tucked tab out).
+    Tap,
 }
 
 static INBOX: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
 static COMMAND_MSG: AtomicU32 = AtomicU32::new(0);
 /// Snap to screen edges while dragging.
 pub static SNAP: AtomicBool = AtomicBool::new(true);
+/// Tucked into a corner: the dock places the window; no moving or resizing.
+pub static DOCKED: AtomicBool = AtomicBool::new(false);
 /// Wheel travel not yet turned into a page step.
 static WHEEL: Mutex<i32> = Mutex::new(0);
 
@@ -228,6 +232,10 @@ fn zone(x: i32, y: i32, w: i32, h: i32, hot: &[[i32; 4]]) -> u32 {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
     let caption = wparam.0 == HTCAPTION as usize;
     match msg {
+        WM_NCLBUTTONDOWN if wparam.0 != HTCLIENT as usize && DOCKED.load(Ordering::Relaxed) => {
+            push(Cmd::Tap);
+            return LRESULT(0);
+        }
         WM_NCLBUTTONDOWN if wparam.0 != HTCLIENT as usize => {
             let mut grab = POINT::default();
             let mut start = RECT::default();
@@ -282,7 +290,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 let _ = GetClientRect(hwnd, &mut c);
             }
             let hot = HOT.lock().unwrap_or_else(|p| p.into_inner());
-            return LRESULT(zone(p.x, p.y, c.right, c.bottom, &hot) as isize);
+            let z = zone(p.x, p.y, c.right, c.bottom, &hot);
+            let z = if DOCKED.load(Ordering::Relaxed) && z != HTCLIENT { HTCAPTION } else { z };
+            return LRESULT(z as isize);
         }
         WM_NCLBUTTONDBLCLK if caption => {
             push(Cmd::Open);

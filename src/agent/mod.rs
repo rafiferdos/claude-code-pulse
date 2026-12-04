@@ -68,6 +68,9 @@ pub fn run(args: &[String]) {
     agent.hotkeys();
     if show || agent.config.launch.mode == LaunchMode::Always {
         crate::win::launch(&["--card", "--asked"]);
+    } else if agent.config.card.dock.on() {
+        // Tucked into its corner, ready for the pointer.
+        crate::win::launch(&["--card"]);
     }
     unsafe {
         SetTimer(Some(hwnd), TIMER, 500, None);
@@ -239,7 +242,8 @@ impl Agent {
 
     fn toggle(&mut self) {
         if crate::win::running(card::CARD_MUTEX) {
-            card::send(command::CLOSE);
+            // A corner-tucked card comes out or goes back; it never closes.
+            card::send(if self.config.card.dock.on() { command::PEEK } else { command::CLOSE });
         } else {
             self.open_card();
         }
@@ -284,6 +288,10 @@ impl Agent {
             let keys_changed = next.hotkeys != self.config.hotkeys;
             if next.launch.start_with_windows != self.config.launch.start_with_windows {
                 crate::win::set_autostart(next.launch.start_with_windows);
+            }
+            // The hot corner just turned on: the card goes to its corner.
+            if next.card.dock.on() && !self.config.card.dock.on() && !crate::win::running(card::CARD_MUTEX) {
+                crate::win::launch(&["--card"]);
             }
             self.config = next;
             if keys_changed {

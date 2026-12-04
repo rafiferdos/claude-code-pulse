@@ -37,6 +37,8 @@ pub struct Wanted {
     pub click_through: bool,
     /// Top-left to move to instead of home, when dodging.
     pub dodge_to: Option<[i32; 2]>,
+    /// Tucked into a corner during a fullscreen app: out of sight.
+    pub hidden: bool,
 }
 
 fn intersects(a: [i32; 4], b: &RECT) -> bool {
@@ -219,6 +221,9 @@ pub struct Inputs<'a> {
     pub urgent: bool,
     pub editing: bool,
     pub dragging: bool,
+    /// Tucked into a corner (hot corner on), and whether it's the tab now.
+    pub docked: bool,
+    pub tucked: bool,
 }
 
 impl Smart {
@@ -256,35 +261,48 @@ impl Smart {
             WindowMode::Desktop if desktop_in_front() => Layer::Top,
             WindowMode::Desktop => Layer::Bottom,
         };
+        // A corner-tucked card is always within reach above other windows.
+        if i.docked {
+            layer = Layer::Top;
+        }
         let mut alpha = (c.card.opacity.clamp(0.3, 1.0) * 255.0) as u8;
         let mut click_through = false;
+        let mut hidden = false;
 
         let fullscreen = c.smart.fullscreen != FullscreenMode::Off && fullscreen_app(hwnd);
-        if fullscreen && !raised && !peeking {
+        if fullscreen && i.docked {
+            // Summoned on purpose stays; the tab steps out of a game or video.
+            if i.tucked {
+                alpha = 0;
+                click_through = true;
+                hidden = true;
+            }
+        } else if fullscreen && !raised && !peeking {
             layer = Layer::Bottom;
             if c.smart.fullscreen == FullscreenMode::Hide {
                 alpha = 0;
                 click_through = true;
             }
         }
-        if raised || peeking {
+        if (raised || peeking) && !hidden {
             layer = Layer::Top;
             alpha = 255;
         }
         // Left alone, the card fades (never below 40%); hover brings it back.
-        if c.smart.auto_dim && !i.hovered && !raised && !peeking && !i.urgent && !i.editing {
+        if c.smart.auto_dim && !i.docked && !i.hovered && !raised && !peeking && !i.urgent && !i.editing {
             alpha = (alpha as f32 * rest_factor(i.untouched, c.smart.rest_after, c.smart.rest_opacity)) as u8;
         }
         let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
-        if c.smart.see_through && i.hovered && ctrl {
+        // Not for a desktop widget (under every window anyway) or a tucked card.
+        if c.smart.see_through && i.hovered && ctrl && !i.docked && c.card.window_mode != WindowMode::Desktop {
             alpha = 48;
             click_through = true;
         }
 
         // Dodge: the caret, a small focused control, or a drag passing under the card.
-        self.focus.want(c.smart.dodge);
+        self.focus.want(c.smart.dodge && !i.docked);
         let mut dodge_to = None;
-        let moving_allowed = c.smart.dodge || c.smart.find_space;
+        let moving_allowed = (c.smart.dodge || c.smart.find_space) && !i.docked;
         if let (true, Some(home), false) = (moving_allowed, i.home, i.dragging || i.editing || i.hovered && !ctrl) {
             let work = crate::win::work_at([home[0] + home[2] / 2, home[1] + home[3] / 2]);
             let work_area = ((work.right - work.left) * (work.bottom - work.top)).max(1) as i64;
@@ -338,7 +356,7 @@ impl Smart {
         } else {
             dodge_to = self.dodged;
         }
-        Wanted { layer, alpha, click_through, dodge_to }
+        Wanted { layer, alpha, click_through, dodge_to, hidden }
     }
 
     /// Applies what changed.

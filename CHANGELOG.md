@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4 (2026-12-04)
+
+- Hot corner (Settings › Card › Hot corner): the card tucks into a screen corner as a small tab. Rest the pointer in that corner (or press the tab) and the card slides out, sized for what is going on: large when a session needs you, medium while one works, small otherwise. It stays while the pointer is on it; Esc or moving away tucks it back. When a session needs you, the tab knocks instead of popping over.
+- Ctrl see-through is no longer used in desktop-widget mode or while tucked into a corner.
+
 ## 0.2.3 (2026-12-04)
 
 - Settings › Card has its own Transparency section (opacity, fade when left alone, faintest, delay) and Position section with one "Move by itself" switch for dodging and finding free space.

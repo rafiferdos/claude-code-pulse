@@ -96,6 +96,8 @@ pub struct CardPrefs {
     pub calm: bool,
     /// Only the progress and the title; only the attention sound.
     pub focus: bool,
+    /// Tucked into a screen corner, out when the pointer rests there.
+    pub dock: Dock,
 }
 
 impl Default for CardPrefs {
@@ -115,7 +117,78 @@ impl Default for CardPrefs {
             custom: Vec::new(),
             calm: false,
             focus: false,
+            dock: Dock::default(),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    #[default]
+    Off,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 5] = [Corner::Off, Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+    pub fn label(self) -> &'static str {
+        match self {
+            Corner::Off => "Off",
+            Corner::TopLeft => "Top left",
+            Corner::TopRight => "Top right",
+            Corner::BottomLeft => "Bottom left",
+            Corner::BottomRight => "Bottom right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockSize {
+    /// Large when a session needs you, medium while one works, small otherwise.
+    #[default]
+    Smart,
+    Small,
+    Medium,
+    Large,
+}
+
+impl DockSize {
+    pub const ALL: [DockSize; 4] = [DockSize::Smart, DockSize::Small, DockSize::Medium, DockSize::Large];
+    pub fn label(self) -> &'static str {
+        match self {
+            DockSize::Smart => "Smart",
+            DockSize::Small => "Small",
+            DockSize::Medium => "Medium",
+            DockSize::Large => "Large",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dock {
+    pub corner: Corner,
+    /// Seconds the pointer rests in the corner before the card comes out.
+    pub hold: f32,
+    pub size: DockSize,
+    /// The tucked card knocks when a session needs you.
+    pub knock: bool,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self { corner: Corner::Off, hold: 0.5, size: DockSize::Smart, knock: true }
+    }
+}
+
+impl Dock {
+    pub fn on(&self) -> bool {
+        self.corner != Corner::Off
     }
 }
 
@@ -602,6 +675,7 @@ mod tests {
         assert!(partial.card.pinned);
         assert_eq!(partial.card.opacity, 1.0, "missing fields take defaults");
         assert!(partial.smart.dodge);
+        assert!(!partial.card.dock.on(), "no dock in an older config means off");
     }
 
     #[test]

@@ -229,6 +229,30 @@ impl Settings {
         let mut changed = false;
         let c = &mut self.config.card;
         let s = &mut self.config.smart;
+        section(ui, "Hot corner", |ui| {
+            changed |= row(ui, "Tuck into a corner", "Rest the pointer in that corner of the screen to bring the card out. Esc, or moving away, tucks it back.", |ui| {
+                let mut ch = false;
+                egui::ComboBox::from_id_salt("dock").selected_text(c.dock.corner.label()).width(160.0).show_ui(ui, |ui| {
+                    for k in config::Corner::ALL {
+                        ch |= ui.selectable_value(&mut c.dock.corner, k, k.label()).changed();
+                    }
+                });
+                ch
+            });
+            if c.dock.on() {
+                changed |= row(ui, "Hold for", "How long the pointer rests in the corner first.", |ui| ui.add(egui::Slider::new(&mut c.dock.hold, 0.2..=2.0).suffix(" s")).changed());
+                changed |= row(ui, "Size when it comes out", "Smart: large when a session needs you, medium while one works, small otherwise.", |ui| {
+                    let mut ch = false;
+                    ui.horizontal(|ui| {
+                        for k in config::DockSize::ALL {
+                            ch |= ui.selectable_value(&mut c.dock.size, k, k.label()).changed();
+                        }
+                    });
+                    ch
+                });
+                changed |= row(ui, "Knock when a session needs you", "The tucked card taps out from its corner.", |ui| toggle(ui, &mut c.dock.knock).changed());
+            }
+        });
         section(ui, "Transparency", |ui| {
             changed |= row(ui, "Opacity", "How solid the card is while you use it.", |ui| ui.add(egui::Slider::new(&mut c.opacity, 0.3..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed());
             changed |= row(ui, "Fade when left alone", "When the pointer hasn't been over the card for a while. Hover brings it back.", |ui| toggle(ui, &mut s.auto_dim).changed());
@@ -238,6 +262,10 @@ impl Settings {
             }
         });
         section(ui, "Position", |ui| {
+            if c.dock.on() {
+                ui.label(egui::RichText::new("Off while the card is tucked into a corner.").weak());
+                return;
+            }
             let mut auto = s.dodge || s.find_space;
             if row(ui, "Move by itself", "Off keeps the card exactly where you put it.", |ui| toggle(ui, &mut auto).changed()) {
                 s.dodge = auto;
@@ -511,7 +539,7 @@ impl Settings {
                 });
                 ch
             });
-            changed |= row(ui, "See-through with Ctrl", "Hold Ctrl over the card to see and click what's behind it.", |ui| toggle(ui, &mut s.see_through).changed());
+            changed |= row(ui, "See-through with Ctrl", "Hold Ctrl over the card to see and click what's behind it. Not needed in desktop-widget mode or in a corner.", |ui| toggle(ui, &mut s.see_through).changed());
             changed |= row(ui, "Snap to screen edges", "While you drag the card.", |ui| toggle(ui, &mut s.snap).changed());
         });
         section(ui, "Get your attention", |ui| {

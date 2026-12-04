@@ -3,6 +3,7 @@
 //! history. Its own process (`--card`); the agent starts and stops it.
 
 pub mod anim;
+pub mod dock;
 pub mod edit;
 pub mod hit;
 pub mod pages;
@@ -246,6 +247,11 @@ pub struct CardApp {
     hover_since: Option<Instant>,
     last_activity: Instant,
     last_touch: Instant,
+    /// The hot corner: tucked into a corner, out on demand.
+    dock: dock::Dock,
+    docked: bool,
+    /// The window was the tab last frame.
+    was_tab: bool,
 }
 
 impl CardApp {
@@ -289,16 +295,25 @@ impl CardApp {
             hover_since: None,
             last_activity: Instant::now(),
             last_touch: Instant::now(),
+            dock: dock::Dock::default(),
+            docked: config.card.dock.on(),
+            was_tab: false,
             config,
         };
-        if reason == Reason::Attention {
+        hit::DOCKED.store(app.docked, Ordering::Relaxed);
+        match reason {
+            Reason::Asked => app.dock.come_out(crate::win::cursor()),
+            Reason::Attention => app.dock.knock(),
+            Reason::Auto => {}
+        }
+        if reason == Reason::Attention && !app.docked {
             app.smart.raise(&app.config);
         }
         app
     }
 
     fn pinned(&self) -> bool {
-        self.config.card.pinned || self.reason == Reason::Asked || self.config.launch.mode == config::LaunchMode::Always
+        self.config.card.pinned || self.reason == Reason::Asked || self.config.launch.mode == config::LaunchMode::Always || self.config.card.dock.on()
     }
 
     /// Saves this card's own fields onto whatever is on disk now, so settings
@@ -472,6 +487,11 @@ impl CardApp {
         match cmd {
             hit::Cmd::Page(n) => self.pager.step(&list, n),
             hit::Cmd::Open => self.open_current(),
+            hit::Cmd::Tap => {
+                if self.docked && !self.dock.out {
+                    self.dock.come_out(crate::win::cursor());
+                }
+            }
             hit::Cmd::Agent(c) => match c {
                 command::CLOSE => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 command::NEXT => self.pager.step(&list, 1),
@@ -480,9 +500,16 @@ impl CardApp {
                     self.config.card.window_mode = self.config.card.window_mode.next();
                     self.save_card_fields();
                 }
+                command::PEEK if self.docked => {
+                    if self.dock.out {
+                        self.dock.tuck();
+                    } else {
+                        self.dock.come_out(crate::win::cursor());
+                    }
+                }
                 command::PEEK => self.smart.peek(),
                 command::AUTO_CLOSE if !self.pinned() && self.reason != Reason::Attention => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                command::ATTENTION => self.smart.raise(&self.config),
+                command::ATTENTION => self.call_attention(),
                 command::OVERVIEW => self.pager.pick(&list, Page::Overview),
                 command::EDIT => self.toggle_editing(),
                 _ => {}
@@ -565,7 +592,10 @@ impl CardApp {
         let rect = self.config.card.rect;
         self.config = next;
         self.config.card.rect = rect;
-        self.wanted = None;
+        // A docked card keeps the last decision: it may be hiding from a fullscreen app.
+        if !self.docked {
+            self.wanted = None;
+        }
     }
 
     /// Bookkeeping every few hundred ms: position saving, attention, closing.
@@ -581,7 +611,7 @@ impl CardApp {
         }
         let attention = self.snapshot().attention().is_some();
         if attention && !self.was_attention && self.config.launch.attention_popups && self.config.quiet_until < crate::data::model::now_ms() {
-            self.smart.raise(&self.config);
+            self.call_attention();
         }
         self.was_attention = attention;
         if self.reason == Reason::Attention && !self.pinned() {
@@ -602,6 +632,112 @@ impl CardApp {
                 self.cheer = Some((s.id.clone(), now));
             }
         }
+    }
+
+    /// A session needs the person: a tucked card knocks, a free one pops over.
+    fn call_attention(&mut self) {
+        if !self.docked {
+            self.smart.raise(&self.config);
+        } else if self.config.card.dock.knock {
+            self.dock.knock();
+        }
+    }
+
+    /// The hot corner turned on or off.
+    fn set_docked(&mut self, ctx: &egui::Context, on: bool) {
+        self.docked = on;
+        hit::DOCKED.store(on, Ordering::Relaxed);
+        self.dock = dock::Dock::default();
+        self.grown = None;
+        self.fits = None;
+        self.expanded = false;
+        // The window's smallest size: a tab is far below the card's.
+        let min = if on { Vec2::splat(1.0) } else { Vec2::new(260.0, 100.0) };
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min));
+        if on {
+            return;
+        }
+        self.wanted = None;
+        // Back home, at the size it had there.
+        if let (Some(hwnd), Some(h)) = (self.hwnd, self.home) {
+            unsafe {
+                let _ = SetWindowPos(hwnd, None, h[0], h[1], h[2], h[3], SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            self.placed = Some([h[0], h[1]]);
+            self.glide = None;
+        }
+    }
+
+    /// Places a docked card: the tab in its corner, or the card coming out,
+    /// out, or going back; with its fade.
+    fn dock_frame(&mut self, hovered: bool, dragging: bool, dt: f32, motion: bool) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
+        let Some(hwnd) = self.hwnd else { return };
+        let prefs = self.config.card.dock;
+        let zoom = self.zoom();
+        let monitor = crate::win::monitor_full(hwnd);
+        let work = crate::win::monitor_work(hwnd);
+        let cursor = crate::win::cursor();
+        let key = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0;
+        let f = dock::Frame {
+            cursor,
+            reach: (40.0 * zoom) as i32,
+            hold: prefs.hold.clamp(0.2, 2.0),
+            on_window: hovered,
+            busy: dragging || self.editor.on || key(VK_LBUTTON) || key(VK_RBUTTON),
+            esc: key(VK_ESCAPE),
+            hidden: self.wanted.is_some_and(|w| w.hidden),
+            dt,
+            motion,
+        };
+        let zone = (6.0 * zoom).round().max(2.0) as i32;
+        // The tab under the pointer counts; the card sliding away under it does not.
+        let resting = (hovered && self.dock.tucked()) || cursor.is_some_and(|p| dock::in_corner(prefs.corner, monitor, p, zone));
+        self.dock.rest(resting, &f);
+        self.dock.tick(&f);
+
+        let px = |size: [f32; 2]| [(size[0] * zoom).round() as i32, (size[1] * zoom).round() as i32];
+        let tab = self.dock.tucked();
+        if tab {
+            self.expanded = false;
+        }
+        let target = {
+            let snap = &self.feed.snap;
+            let needs = snap.attention().is_some();
+            if tab {
+                let mut r = dock::tab_rect(prefs.corner, work, px(if needs { dock::TAB_ASK } else { dock::TAB }), (16.0 * zoom) as i32);
+                r[0] += dock::inward(prefs.corner) * (self.dock.knock_offset() * zoom).round() as i32;
+                r
+            } else {
+                let class = dock::class(prefs.size, needs, snap.any_working(), self.expanded);
+                let mut size = dock::points(class);
+                if class == config::DockSize::Large {
+                    // Room for the whole question, like grow-to-fit does for a free card.
+                    let shown = self.current_session_id().and_then(|id| snap.sessions.iter().find(|s| s.id == id)).filter(|s| s.needs_you());
+                    if let Some(need) = shown.and_then(|s| widgets::attention::wanted_height(s, size[0] - 32.0 - 130.0)) {
+                        let strip = if snap.attention().is_some_and(|a| shown.is_some_and(|s| s.id != a.id)) { 38.0 } else { 0.0 };
+                        let dots = if pages::pages(snap).len() > 1 { 10.0 } else { 0.0 };
+                        size[1] = size[1].max(need + strip + dots);
+                    }
+                    size[1] = size[1].min((work.bottom - work.top) as f32 * 0.85 / zoom);
+                }
+                let mut r = dock::card_rect(prefs.corner, work, px(size), (10.0 * zoom).round() as i32);
+                r[0] -= dock::inward(prefs.corner) * (self.dock.slide() * zoom).round() as i32;
+                r
+            }
+        };
+        let full = (self.config.card.opacity.clamp(0.3, 1.0) * 255.0) as u8;
+        let mut w = self.wanted.unwrap_or(smart::Wanted { layer: smart::Layer::Top, alpha: full, click_through: false, dodge_to: None, hidden: false });
+        // Invisible for the one frame the window changes between tab and card.
+        w.alpha = if tab != self.was_tab { 0 } else { (w.alpha as f32 * self.dock.fade()) as u8 };
+        self.was_tab = tab;
+        self.smart.apply(hwnd, w);
+        if crate::win::window_rect(hwnd) != Some(target) {
+            unsafe {
+                let _ = SetWindowPos(hwnd, None, target[0], target[1], target[2], target[3], SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        self.placed = Some([target[0], target[1]]);
     }
 
     /// Moves the window toward where it should be, a little each frame. A
@@ -742,6 +878,9 @@ impl eframe::App for CardApp {
         if self.frames == 0 {
             if let Some(hwnd) = self.hwnd {
                 hit::install(hwnd, &ctx);
+                if self.docked {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::splat(1.0)));
+                }
                 unsafe {
                     let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
@@ -755,6 +894,9 @@ impl eframe::App for CardApp {
                     // Starts a little low; the glide lifts it home as it fades in.
                     let _ = SetWindowPos(hwnd, None, x, y + 18, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
+                if self.docked {
+                    self.smart.apply(hwnd, smart::Wanted { layer: smart::Layer::Top, alpha: 0, click_through: false, dodge_to: None, hidden: false });
+                }
                 if self.frames == 2 {
                     self.home = Some([x, y, w, h]);
                     self.placed = Some([x, y + 18]);
@@ -764,6 +906,9 @@ impl eframe::App for CardApp {
         self.frames += 1;
         if let Some(next) = self.watch.poll() {
             self.apply_config(&ctx, next);
+        }
+        if self.config.card.dock.on() != self.docked {
+            self.set_docked(&ctx, self.config.card.dock.on());
         }
         let changed = self.feed.poll();
         if changed {
@@ -830,9 +975,12 @@ impl eframe::App for CardApp {
                     }
                 }
                 let urgent = self.snapshot().attention().is_some();
-                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, idle_for: self.last_activity.elapsed(), untouched: self.last_touch.elapsed(), urgent, editing: self.editor.on, dragging };
+                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, idle_for: self.last_activity.elapsed(), untouched: self.last_touch.elapsed(), urgent, editing: self.editor.on, dragging, docked: self.docked, tucked: self.dock.tucked() };
                 let w = self.smart.decide(hwnd, &inputs);
-                self.smart.apply(hwnd, w);
+                // A docked card's fade is applied every frame by the dock.
+                if !self.docked {
+                    self.smart.apply(hwnd, w);
+                }
                 if dragging {
                     self.glide = None;
                 }
@@ -841,7 +989,11 @@ impl eframe::App for CardApp {
         }
         let appear = if motion_on && fx.appear { ease_out_cubic(now / 0.35) } else { 1.0 };
         if self.frames > 3 {
-            self.glide(appear, dragging);
+            if self.docked {
+                self.dock_frame(hovered, dragging, dt, motion_on);
+            } else {
+                self.glide(appear, dragging);
+            }
         }
 
         let rect = ui.max_rect();
@@ -853,6 +1005,14 @@ impl eframe::App for CardApp {
         }
         ui.painter().rect_filled(rect, CornerRadius::ZERO, t.surface);
         let snap = self.feed.snap.clone();
+        if self.docked && self.dock.tucked() {
+            let knock = self.dock.knock_offset();
+            let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false, mascot: self.config.motion.mascot };
+            dock::paint(&mut d, rect, &snap, knock);
+            ctx.request_repaint_after(Duration::from_millis(if self.dock.animating() { 16 } else { 60 }));
+            hit::commit(ctx.pixels_per_point());
+            return;
+        }
         let list = pages::pages(&snap);
         let index = self.pager.index(&list);
         let live_set = self.pager.current != Page::Idle;
@@ -1010,6 +1170,8 @@ impl eframe::App for CardApp {
                     self.save_card_fields();
                 }
                 A::Layout => self.toggle_editing(),
+                // Docked: the dock sizes the card; this asks for the large one.
+                A::Resize if self.docked => self.expanded = !self.expanded,
                 A::Resize => {
                     // Resized while grown: measure from the size it grew from, never the grown one.
                     let from = self.grown.take().map(|g| g.from);
@@ -1021,12 +1183,13 @@ impl eframe::App for CardApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::from(size)));
                 }
                 A::Open => self.open_current(),
+                A::Close if self.docked => self.dock.tuck(),
                 A::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
 
         // Not while a resize settles: its corner would take a grown size as home.
-        if self.anchor.is_none() {
+        if self.anchor.is_none() && !self.docked {
             self.fit_request(&snap, editing, list.len() > 1);
         }
 
@@ -1042,6 +1205,8 @@ impl eframe::App for CardApp {
             // Only the clock moves.
             500
         };
+        // Docked: watch for Esc and the pointer leaving; every frame while it slides.
+        let repaint = if self.docked && self.dock.animating() { 16 } else if self.docked { repaint.min(50) } else { repaint };
         ctx.request_repaint_after(Duration::from_millis(repaint));
         hit::commit(ctx.pixels_per_point());
     }
