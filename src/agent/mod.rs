@@ -147,6 +147,7 @@ struct Agent {
     away_since: Option<Instant>,
     auto_shown: bool,
     last_attention: Vec<String>,
+    sounds: crate::sound::Tracker,
     idle_since: Option<Instant>,
     hotkey_errors: Vec<String>,
     tip: String,
@@ -165,6 +166,7 @@ impl Agent {
             away_since: None,
             auto_shown: false,
             last_attention: Vec::new(),
+            sounds: Default::default(),
             idle_since: None,
             hotkey_errors: Vec::new(),
             tip: String::new(),
@@ -254,6 +256,31 @@ impl Agent {
         self.hosts.get(id).and_then(|(h, _)| *h)
     }
 
+    /// Plays `e` unless something says to keep quiet.
+    fn ring(&mut self, e: crate::sound::Event, session: Option<&str>, snap: &crate::data::Snapshot) {
+        let prefs = &self.config.sound;
+        if !prefs.wants(e) || self.config.quiet_until > now_ms() || card::smart::quiet_time() {
+            return;
+        }
+        if self.config.card.focus && !e.urgent() {
+            return;
+        }
+        let hour = ((now_ms() as i64 / 1000 + crate::data::stats::utc_offset_minutes() * 60).rem_euclid(86_400) / 3600) as u8;
+        if crate::sound::in_quiet_hours(hour, prefs.quiet_from, prefs.quiet_to) {
+            return;
+        }
+        let (pack, volume, only_away) = (prefs.pack, prefs.volume, prefs.only_away);
+        if only_away {
+            if let Some(s) = session.and_then(|id| snap.sessions.iter().find(|s| s.id == id)) {
+                let host = self.host(&s.id, s.pid, &s.project, s.source);
+                if host.is_some() && host == crate::win::foreground() {
+                    return;
+                }
+            }
+        }
+        crate::sound::play(pack, e, volume);
+    }
+
     fn tick(&mut self) {
         if let Some(next) = self.watch.poll() {
             let keys_changed = next.hotkeys != self.config.hotkeys;
@@ -283,6 +310,11 @@ impl Agent {
             self.tray(NIM_MODIFY);
         }
 
+        let limits: Vec<(&'static str, f32)> = snap.limits.iter().map(|l| (l.label, l.percent)).collect();
+        for (id, e) in self.sounds.update(&snap.sessions, &limits) {
+            self.ring(e, id.as_deref(), &snap);
+        }
+
         // A session newly needs the person.
         let needing: Vec<String> = snap.sessions.iter().filter(|s| s.needs_you()).map(|s| s.id.clone()).collect();
         let new_need = needing.iter().any(|id| !self.last_attention.contains(id));
@@ -310,6 +342,7 @@ impl Agent {
         }
         // Still waiting after 2 and 5 minutes: remind once at each.
         self.nudged.retain(|id, _| snap.sessions.iter().any(|s| &s.id == id && s.needs_you()));
+        let mut rings = Vec::new();
         if self.config.smart.nudge && !quiet {
             for s in snap.sessions.iter().filter(|s| s.needs_you() && s.waiting_since > 0) {
                 let waited = now_ms().saturating_sub(s.waiting_since);
@@ -317,6 +350,7 @@ impl Agent {
                 let given = self.nudged.entry(s.id.clone()).or_insert(stage);
                 if stage > *given {
                     *given = stage;
+                    rings.push(s.id.clone());
                     if card_open {
                         card::send(command::ATTENTION);
                     } else {
@@ -324,6 +358,10 @@ impl Agent {
                     }
                 }
             }
+        }
+
+        for id in rings {
+            self.ring(crate::sound::Event::Nudge, Some(&id), &snap);
         }
 
         match self.config.launch.mode {

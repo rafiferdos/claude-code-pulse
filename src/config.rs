@@ -424,6 +424,45 @@ pub struct Config {
     pub data: DataPrefs,
     /// Until (unix ms) attention pop-ups are paused.
     pub quiet_until: u64,
+    pub sound: SoundPrefs,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundPrefs {
+    pub on: bool,
+    pub pack: crate::sound::Pack,
+    /// 0..1
+    pub volume: f32,
+    /// Events turned off (the chatty ones start off: see `Event::chatty`).
+    pub off: Vec<crate::sound::Event>,
+    /// Chatty events turned on.
+    pub extra: Vec<crate::sound::Event>,
+    /// Quiet from..to (hours, 0..24); equal means none.
+    pub quiet_from: u8,
+    pub quiet_to: u8,
+    /// Only when the session's window isn't the one in front.
+    pub only_away: bool,
+}
+
+impl Default for SoundPrefs {
+    fn default() -> Self {
+        Self { on: true, pack: crate::sound::Pack::Chimes, volume: 0.6, off: Vec::new(), extra: Vec::new(), quiet_from: 0, quiet_to: 0, only_away: true }
+    }
+}
+
+impl SoundPrefs {
+    pub fn wants(&self, e: crate::sound::Event) -> bool {
+        self.on && if e.chatty() { self.extra.contains(&e) } else { !self.off.contains(&e) }
+    }
+
+    pub fn set(&mut self, e: crate::sound::Event, on: bool) {
+        let list = if e.chatty() { &mut self.extra } else { &mut self.off };
+        list.retain(|x| *x != e);
+        if on == e.chatty() {
+            list.push(e);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

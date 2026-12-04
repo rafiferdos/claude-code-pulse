@@ -17,6 +17,7 @@ mod fonts;
 mod layout;
 mod paths;
 mod settings;
+mod sound;
 mod win;
 
 fn main() {

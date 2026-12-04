@@ -23,19 +23,21 @@ enum Page {
     Card,
     Layout,
     Motion,
+    Sounds,
     Smart,
     Data,
     About,
 }
 
 impl Page {
-    const ALL: [Page; 7] = [Page::General, Page::Card, Page::Layout, Page::Motion, Page::Smart, Page::Data, Page::About];
+    const ALL: [Page; 8] = [Page::General, Page::Card, Page::Layout, Page::Motion, Page::Sounds, Page::Smart, Page::Data, Page::About];
     fn label(self) -> &'static str {
         match self {
             Page::General => "General",
             Page::Card => "Card",
             Page::Layout => "Layout",
             Page::Motion => "Motion",
+            Page::Sounds => "Sounds",
             Page::Smart => "Smart behaviour",
             Page::Data => "Data sources",
             Page::About => "About",
@@ -346,6 +348,64 @@ impl Settings {
         changed
     }
 
+    fn sounds(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::sound::{play, Event, Pack};
+        let mut changed = false;
+        let s = &mut self.config.sound;
+        section(ui, "Sounds", |ui| {
+            changed |= row(ui, "Play sounds", "Made on the fly; no audio files.", |ui| toggle(ui, &mut s.on).changed());
+            changed |= row(ui, "Sound set", "", |ui| {
+                let mut ch = false;
+                egui::ComboBox::from_id_salt("pack").selected_text(s.pack.label()).show_ui(ui, |ui| {
+                    for p in Pack::ALL {
+                        if ui.selectable_value(&mut s.pack, p, p.label()).changed() {
+                            play(p, Event::Finished, s.volume);
+                            ch = true;
+                        }
+                    }
+                });
+                ch
+            });
+            changed |= row(ui, "Volume", "", |ui| {
+                let r = ui.add(egui::Slider::new(&mut s.volume, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                if r.drag_stopped() {
+                    play(s.pack, Event::Finished, s.volume);
+                }
+                r.changed()
+            });
+            changed |= row(ui, "Only when I'm elsewhere", "Quiet while the session's own window is in front.", |ui| toggle(ui, &mut s.only_away).changed());
+            changed |= row(ui, "Quiet hours", "No sounds between these hours. Same hour twice: off.", |ui| {
+                let mut ch = false;
+                ui.horizontal(|ui| {
+                    ch |= ui.add(egui::DragValue::new(&mut s.quiet_from).range(0..=23).suffix(":00")).changed();
+                    ui.label("to");
+                    ch |= ui.add(egui::DragValue::new(&mut s.quiet_to).range(0..=23).suffix(":00")).changed();
+                });
+                ch
+            });
+        });
+        section(ui, "When", |ui| {
+            ui.label(RichText::new("Also quiet in Windows' Do not disturb, during fullscreen games and presentations, and (except needs-you sounds) in Focus mode.").weak().size(11.5));
+            for e in Event::ALL {
+                changed |= row(ui, e.label(), "", |ui| {
+                    let mut on = s.wants(e) || (!s.on && if e.chatty() { s.extra.contains(&e) } else { !s.off.contains(&e) });
+                    let mut ch = false;
+                    ui.horizontal(|ui| {
+                        if toggle(ui, &mut on).changed() {
+                            s.set(e, on);
+                            ch = true;
+                        }
+                        if ui.small_button("▶").on_hover_text("Play").clicked() {
+                            play(s.pack, e, s.volume.max(0.2));
+                        }
+                    });
+                    ch
+                });
+            }
+        });
+        changed
+    }
+
     fn motion(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let m = &mut self.config.motion;
@@ -609,6 +669,7 @@ impl eframe::App for Settings {
                     Page::General => self.general(ui),
                     Page::Card => self.card(ui),
                     Page::Motion => self.motion(ui),
+                    Page::Sounds => self.sounds(ui),
                     Page::Smart => self.smart(ui),
                     Page::Data => self.data(ui),
                     Page::About => {
