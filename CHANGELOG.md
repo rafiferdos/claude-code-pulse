@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 (2026-12-04)
+
+- Settings › Card has its own Transparency section (opacity, fade when left alone, faintest, delay) and Position section with one "Move by itself" switch for dodging and finding free space.
+
 ## 0.2.2 (2026-12-04)
 
 - Compact card: the current step, the action running now with its running time, and the file Claude is working on (new File component). A "may be stuck" warning shows where you look.

@@ -228,6 +228,27 @@ impl Settings {
     fn card(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let c = &mut self.config.card;
+        let s = &mut self.config.smart;
+        section(ui, "Transparency", |ui| {
+            changed |= row(ui, "Opacity", "How solid the card is while you use it.", |ui| ui.add(egui::Slider::new(&mut c.opacity, 0.3..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed());
+            changed |= row(ui, "Fade when left alone", "When the pointer hasn't been over the card for a while. Hover brings it back.", |ui| toggle(ui, &mut s.auto_dim).changed());
+            if s.auto_dim {
+                changed |= row(ui, "Faintest", "", |ui| ui.add(egui::Slider::new(&mut s.rest_opacity, 0.4..=1.0).custom_formatter(|v, _| format!("{:.0}% visible", v * 100.0))).changed());
+                changed |= row(ui, "Start fading after", "", |ui| ui.add(egui::Slider::new(&mut s.rest_after, 2.0..=120.0).logarithmic(true).suffix(" s")).changed());
+            }
+        });
+        section(ui, "Position", |ui| {
+            let mut auto = s.dodge || s.find_space;
+            if row(ui, "Move by itself", "Off keeps the card exactly where you put it.", |ui| toggle(ui, &mut auto).changed()) {
+                s.dodge = auto;
+                s.find_space = auto;
+                changed = true;
+            }
+            if auto {
+                changed |= row(ui, "Dodge what you're working on", "Moves aside when your text cursor or focused field goes under the card, and comes back after.", |ui| toggle(ui, &mut s.dodge).changed());
+                changed |= row(ui, "Find free space", "When windows cover the card and none is maximized, it moves to a clear spot nearby, and back home when that's clear.", |ui| toggle(ui, &mut s.find_space).changed());
+            }
+        });
         section(ui, "Window", |ui| {
             changed |= row(ui, "Window mode", "On top stays over everything; Normal lets other windows cover it; Desktop keeps it under all windows.", |ui| {
                 let mut ch = false;
@@ -239,7 +260,6 @@ impl Settings {
                 ch
             });
             changed |= row(ui, "Keep open", "Don't close the card on its own.", |ui| toggle(ui, &mut c.pinned).changed());
-            changed |= row(ui, "Opacity", "", |ui| ui.add(egui::Slider::new(&mut c.opacity, 0.3..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed());
             changed |= row(ui, "Size", "Scales everything on the card.", |ui| ui.add(egui::Slider::new(&mut c.scale, 0.75..=1.5).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed());
             changed |= row(ui, "Rounded corners", "", |ui| toggle(ui, &mut c.rounded).changed());
         });
@@ -482,7 +502,6 @@ impl Settings {
         let mut changed = false;
         let s = &mut self.config.smart;
         section(ui, "Stay out of the way", |ui| {
-            changed |= row(ui, "Dodge what you're working on", "Moves aside when your text cursor or focused field goes under the card, and comes back after.", |ui| toggle(ui, &mut s.dodge).changed());
             changed |= row(ui, "Fullscreen apps", "Games, videos and presentations that fill the screen.", |ui| {
                 let mut ch = false;
                 ui.horizontal(|ui| {
@@ -493,12 +512,6 @@ impl Settings {
                 ch
             });
             changed |= row(ui, "See-through with Ctrl", "Hold Ctrl over the card to see and click what's behind it.", |ui| toggle(ui, &mut s.see_through).changed());
-            changed |= row(ui, "Fade when left alone", "When the pointer hasn't been over the card for a while. Hover brings it back.", |ui| toggle(ui, &mut s.auto_dim).changed());
-            if s.auto_dim {
-                changed |= row(ui, "Faintest", "", |ui| ui.add(egui::Slider::new(&mut s.rest_opacity, 0.4..=1.0).custom_formatter(|v, _| format!("{:.0}% visible", v * 100.0))).changed());
-                changed |= row(ui, "Start fading after", "", |ui| ui.add(egui::Slider::new(&mut s.rest_after, 2.0..=120.0).logarithmic(true).suffix(" s")).changed());
-            }
-            changed |= row(ui, "Find free space", "When windows cover the card and none is maximized, it moves to a clear spot nearby, and back home when that's clear.", |ui| toggle(ui, &mut s.find_space).changed());
             changed |= row(ui, "Snap to screen edges", "While you drag the card.", |ui| toggle(ui, &mut s.snap).changed());
         });
         section(ui, "Get your attention", |ui| {
