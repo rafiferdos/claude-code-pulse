@@ -67,6 +67,7 @@ mod menu {
     pub const FOCUS: u32 = 19;
     pub const COPY_RESUME: u32 = 50;
     pub const OPEN_FOLDER: u32 = 51;
+    pub const VIEW: u32 = 90; // + suggestion index; + 3 is Auto
     pub const SKIN: u32 = 60; // + index
     pub const MODE: u32 = 20; // + index
     pub const STYLE: u32 = 30; // + index
@@ -252,6 +253,10 @@ pub struct CardApp {
     docked: bool,
     /// The window was the tab last frame.
     was_tab: bool,
+    /// The view picked for a session (preset, and the size it wants).
+    views: HashMap<String, (&'static str, TierId)>,
+    /// The suggested-views popover is open for this session.
+    views_open: Option<String>,
 }
 
 impl CardApp {
@@ -298,6 +303,8 @@ impl CardApp {
             dock: dock::Dock::default(),
             docked: config.card.dock.on(),
             was_tab: false,
+            views: HashMap::new(),
+            views_open: None,
             config,
         };
         hit::DOCKED.store(app.docked, Ordering::Relaxed);
@@ -371,6 +378,15 @@ impl CardApp {
                 m.push((menu::OPEN_FOLDER, format!("Open {} folder", s.project), false));
             }
             m.push((0, String::new(), false));
+        }
+        if let Some((id, items)) = self.suggestions() {
+            let active = self.views.get(&id).map(|v| v.0);
+            m.push((0, "Views for this session>".into(), false));
+            for (i, s) in items.iter().enumerate() {
+                m.push((menu::VIEW + i as u32, format!("{} \u{2014} {}", s.preset, s.why), active == Some(s.preset)));
+            }
+            m.push((menu::VIEW + 3, "Auto: choose for me".into(), active.is_none()));
+            m.push((0, "<".into(), false));
         }
         m.push((menu::SETTINGS, "Settings…".into(), false));
         m.push((menu::FOCUS, "Focus mode".into(), self.config.card.focus));
@@ -520,6 +536,12 @@ impl CardApp {
                     menu::EDIT_LAYOUT => self.toggle_editing(),
                     menu::LAYOUT_WINDOW => crate::win::launch(&["--settings", "--page", "layout", "--tier", &format!("{:?}", tier.1).to_lowercase(), if tier.0 { "--live" } else { "--idle" }]),
                     menu::SETTINGS => crate::win::launch(&["--settings"]),
+                    v if (menu::VIEW..=menu::VIEW + 3).contains(&v) => {
+                        if let Some((id, items)) = self.suggestions() {
+                            let pick = items.get((v - menu::VIEW) as usize).cloned();
+                            self.pick_view(ctx, id, pick.as_ref());
+                        }
+                    }
                     menu::COPY_RESUME => {
                         if let Some(id) = self.current_session_id() {
                             ctx.copy_text(format!("claude --resume {id}"));
@@ -634,6 +656,44 @@ impl CardApp {
         }
     }
 
+    /// Three views worth trying for the session on show.
+    fn suggestions(&self) -> Option<(String, [crate::layout::suggest::Suggestion; 3])> {
+        let id = self.current_session_id()?;
+        let snap = self.snapshot();
+        let s = snap.sessions.iter().find(|s| s.id == id)?;
+        let limits = snap.limits.iter().map(|l| l.percent).fold(0.0, f32::max);
+        Some((id, crate::layout::suggest::top3(s, limits, crate::data::model::now_ms())))
+    }
+
+    /// Shows `id` in a suggested view (`None`: back to automatic), growing the
+    /// card when the view needs more room. Picking the active view again undoes it.
+    fn pick_view(&mut self, ctx: &egui::Context, id: String, pick: Option<&crate::layout::suggest::Suggestion>) {
+        self.views_open = None;
+        let Some(s) = pick.filter(|s| self.views.get(&id).map(|v| v.0) != Some(s.preset)) else {
+            self.views.remove(&id);
+            return;
+        };
+        self.views.insert(id, (s.preset, s.tier));
+        // Docked, the dock sizes the card from the pick; never shrink otherwise.
+        let (live, now) = self.tier_now();
+        if self.docked || !live || now >= s.tier {
+            return;
+        }
+        let t = self.config.layouts.live.thresholds[s.tier.index().saturating_sub(1).min(2)];
+        self.resize_to(ctx, [t[0] + 8.0, t[1] + 8.0]);
+    }
+
+    /// Resizes the card to `size` points, keeping its bottom-right corner.
+    fn resize_to(&mut self, ctx: &egui::Context, size: [f32; 2]) {
+        // Resized while grown: measure from the size it grew from, never the grown one.
+        let from = self.grown.take().map(|g| g.from);
+        self.fits = None;
+        if let Some([x, y, w, h]) = from.or_else(|| self.hwnd.and_then(crate::win::window_rect)) {
+            self.anchor = Some(([x + w, y + h], 3));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::from(size)));
+    }
+
     /// A session needs the person: a tucked card knocks, a free one pops over.
     fn call_attention(&mut self) {
         if !self.docked {
@@ -709,7 +769,12 @@ impl CardApp {
                 r[0] += dock::inward(prefs.corner) * (self.dock.knock_offset() * zoom).round() as i32;
                 r
             } else {
-                let class = dock::class(prefs.size, needs, snap.any_working(), self.expanded);
+                let picked = self.current_session_id().and_then(|id| self.views.get(&id)).map(|v| match v.1 {
+                    TierId::Large => config::DockSize::Large,
+                    TierId::Medium => config::DockSize::Medium,
+                    _ => config::DockSize::Small,
+                });
+                let class = picked.filter(|_| prefs.size == config::DockSize::Smart && !needs).unwrap_or_else(|| dock::class(prefs.size, needs, snap.any_working(), self.expanded));
                 let mut size = dock::points(class);
                 if class == config::DockSize::Large {
                     // Room for the whole question, like grow-to-fit does for a free card.
@@ -913,6 +978,8 @@ impl eframe::App for CardApp {
         let changed = self.feed.poll();
         if changed {
             self.pager.update(&self.feed.snap.clone(), self.config.smart.follow, self.config.smart.jump);
+            let snap = &self.feed.snap;
+            self.views.retain(|id, _| snap.sessions.iter().any(|s| &s.id == id));
         }
         // Two waiting sessions would resize a grown card every few seconds.
         if self.grown.is_none() {
@@ -1025,6 +1092,8 @@ impl eframe::App for CardApp {
         // `PULSE_PRESET` shows one preset, for screenshots and trying them out.
         let forced = std::env::var("PULSE_PRESET").ok().and_then(|n| crate::layout::model::presets::by_name(&n)).filter(|_| live_set);
         // Focus mode: just the progress and what's happening now.
+        // A view picked for this session beats Focus mode (the layout editor edits the person's own).
+        let forced = forced.or_else(|| shown.filter(|_| live_set && !self.editor.on).and_then(|s| self.views.get(&s.id)).and_then(|v| crate::layout::model::presets::by_name(v.0)));
         let forced = forced.or_else(|| (self.config.card.focus && live_set && !self.editor.on).then(|| crate::layout::model::presets::by_name("Focus")).flatten());
         let layout = match (forced, shown) {
             (Some(p), _) => p.get(tier).clone(),
@@ -1053,6 +1122,16 @@ impl eframe::App for CardApp {
             page_rect.min.y += edit_top;
         }
 
+        // The views popover closes on a page change, Esc or leaving the card.
+        let esc = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0 as i32) } as u16 & 0x8000 != 0;
+        if self.views_open.is_some() && (self.views_open != self.current_session_id() || esc || !hovered || editing) {
+            self.views_open = None;
+        }
+        let views_button = self.current_session_id().map(|_| self.views_open.is_some());
+        let views_data = self.views_open.as_ref().and(self.suggestions()).map(|(id, items)| {
+            let active = self.views.get(&id).map(|v| v.0);
+            (id, items, active)
+        });
         let cheer = self.cheer.as_ref().filter(|(id, _)| self.current_session_id().as_deref() == Some(id)).map(|(_, at)| now - at);
         let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false, mascot: self.config.motion.mascot };
         if slide != 0.0 {
@@ -1108,7 +1187,15 @@ impl eframe::App for CardApp {
         // The toolbar, top right, on hover.
         let s = render::scale(tier);
         let bar_area = Rect::from_min_max(Pos2::new(rect.left() + s.pad, rect.top() + 6.0), Pos2::new(rect.right() - 6.0, rect.top() + 40.0));
-        let action = if editing { None } else { widgets::chrome::toolbar(&mut d, bar_area, hovered, self.config.card.pinned, self.config.card.window_mode, tier >= TierId::Medium) };
+        let action = if editing { None } else { widgets::chrome::toolbar(&mut d, bar_area, hovered, self.config.card.pinned, self.config.card.window_mode, tier >= TierId::Medium, views_button) };
+        // The suggested views, under the toolbar.
+        let mut view_pick = None;
+        if let Some((id, items, active)) = views_data {
+            view_pick = widgets::chrome::views(&mut d, rect, &items, active, tier).map(|p| match p {
+                widgets::chrome::ViewPick::Pick(i) => (id, Some(items[i].clone())),
+                widgets::chrome::ViewPick::Auto => (id, None),
+            });
+        }
         let busy = d.m.busy;
         d.m.sweep();
 
@@ -1155,6 +1242,9 @@ impl eframe::App for CardApp {
             Some(Click::Expand) => self.expanded = !self.expanded,
             None => {}
         }
+        if let Some((id, pick)) = view_pick {
+            self.pick_view(&ctx, id, pick.as_ref());
+        }
         if let Some(change) = edit_change {
             self.apply_edit(change, live_set, tier);
         }
@@ -1172,15 +1262,10 @@ impl eframe::App for CardApp {
                 A::Layout => self.toggle_editing(),
                 // Docked: the dock sizes the card; this asks for the large one.
                 A::Resize if self.docked => self.expanded = !self.expanded,
-                A::Resize => {
-                    // Resized while grown: measure from the size it grew from, never the grown one.
-                    let from = self.grown.take().map(|g| g.from);
-                    self.fits = None;
-                    let size = if tier >= TierId::Medium { COMPACT_SIZE } else { EXPANDED_SIZE };
-                    if let Some([x, y, w, h]) = from.or_else(|| self.hwnd.and_then(crate::win::window_rect)) {
-                        self.anchor = Some(([x + w, y + h], 3));
-                    }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::from(size)));
+                A::Resize => self.resize_to(&ctx, if tier >= TierId::Medium { COMPACT_SIZE } else { EXPANDED_SIZE }),
+                A::Views => {
+                    let id = self.current_session_id();
+                    self.views_open = if self.views_open.is_some() { None } else { id };
                 }
                 A::Open => self.open_current(),
                 A::Close if self.docked => self.dock.tuck(),

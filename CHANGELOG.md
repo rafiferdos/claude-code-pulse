@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 (2026-12-04)
+
+- Suggested views: each session page suggests three views from what that session is doing: one productive (plan, ticker, clock, glance), one animated (buddy, squad, zen) and one data-driven (usage, stats, timeline, dashboard), each with the size it needs. Pick one from the toolbar's sparkle button or right-click › Views for this session. It applies to that session only and grows the card when the view needs more room; Auto goes back.
+
 ## 0.2.4 (2026-12-04)
 
 - Hot corner (Settings › Card › Hot corner): the card tucks into a screen corner as a small tab. Rest the pointer in that corner (or press the tab) and the card slides out, sized for what is going on: large when a session needs you, medium while one works, small otherwise. It stays while the pointer is on it; Esc or moving away tucks it back. When a session needs you, the tab knocks instead of popping over.

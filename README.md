@@ -19,6 +19,7 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
 
 ### New in v0.2
 
+- **Suggested views.** Each session suggests three views (productive, animated, data-driven) from what it's doing, with the size each needs. One click applies it to that session.
 - **Hot corner.** Tuck the card into a screen corner. Rest the pointer there and it slides out at the right size; Esc or moving away sends it back. A session that needs you makes the tucked card knock.
 - **The smallest card shows what matters.** The step, the one action running now and how long it has run, and the file Claude is on. A warning replaces the action when a session looks stuck.
 - **Questions fit.** When Claude asks a question with choices, every question and option shows with its description, and the card grows to fit, then goes back to its size. On a small card, **Show** does the same for any request.
