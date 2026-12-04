@@ -221,6 +221,7 @@ impl Agent {
                 }
             }
             hotkeys::PEEK => self.send_or_open(command::PEEK),
+            hotkeys::EDIT => self.send_or_open(command::EDIT),
             _ => {}
         }
     }

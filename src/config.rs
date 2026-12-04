@@ -348,11 +348,13 @@ pub struct Hotkeys {
     pub prev: String,
     pub mode: String,
     pub peek: String,
+    /// Edit the layout on the card.
+    pub edit: String,
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
-        Self { toggle: "Win+Alt+P".into(), next: "Win+Alt+]".into(), prev: "Win+Alt+[".into(), mode: "Win+Alt+O".into(), peek: "Win+Alt+Space".into() }
+        Self { toggle: "Win+Alt+P".into(), next: "Win+Alt+]".into(), prev: "Win+Alt+[".into(), mode: "Win+Alt+O".into(), peek: "Win+Alt+Space".into(), edit: "Win+Alt+E".into() }
     }
 }
 

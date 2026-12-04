@@ -3,6 +3,7 @@
 //! history. Its own process (`--card`); the agent starts and stops it.
 
 pub mod anim;
+pub mod edit;
 pub mod hit;
 pub mod pages;
 pub mod render;
@@ -48,6 +49,7 @@ pub mod command {
     pub const AUTO_CLOSE: usize = 6;
     pub const ATTENTION: usize = 7;
     pub const OVERVIEW: usize = 8;
+    pub const EDIT: usize = 9;
 }
 
 mod menu {
@@ -58,6 +60,7 @@ mod menu {
     pub const OPEN: u32 = 14;
     pub const OVERVIEW: u32 = 15;
     pub const CLOSE: u32 = 16;
+    pub const LAYOUT_WINDOW: u32 = 17;
     pub const MODE: u32 = 20; // + index
     pub const STYLE: u32 = 30; // + index
     pub const MOTION: u32 = 40; // + index
@@ -228,6 +231,7 @@ pub struct CardApp {
     cheer: Option<(String, f32)>,
     /// The attention page gives the request all the room.
     expanded: bool,
+    editor: edit::Editor,
     hover_since: Option<Instant>,
     last_activity: Instant,
 }
@@ -267,6 +271,7 @@ impl CardApp {
             done_before: HashMap::new(),
             cheer: None,
             expanded: false,
+            editor: edit::Editor::default(),
             hover_since: None,
             last_activity: Instant::now(),
             config,
@@ -290,6 +295,7 @@ impl CardApp {
         on_disk.card.window_mode = self.config.card.window_mode;
         on_disk.smart.follow = self.config.smart.follow;
         on_disk.layouts = self.config.layouts.clone();
+        on_disk.layout_mode = self.config.layout_mode;
         on_disk.motion = self.config.motion.clone();
         config::save(&on_disk);
         self.watch.saved();
@@ -327,7 +333,8 @@ impl CardApp {
     fn menu_items(&self) -> Vec<hit::MenuItem> {
         let mut m: Vec<hit::MenuItem> = Vec::new();
         let tier = self.tier_now();
-        m.push((menu::EDIT_LAYOUT, format!("Edit layout ({})…", tier.1.label()), false));
+        m.push((menu::EDIT_LAYOUT, if self.editor.on { "Stop editing the layout".into() } else { format!("Edit layout here ({})", tier.1.label()) }, self.editor.on));
+        m.push((menu::LAYOUT_WINDOW, "Layout editor window…".into(), false));
         m.push((menu::SETTINGS, "Settings…".into(), false));
         m.push((0, String::new(), false));
         m.push((0, "Window>".into(), false));
@@ -366,6 +373,66 @@ impl CardApp {
         (live, set.tier(size))
     }
 
+    fn toggle_editing(&mut self) {
+        if self.editor.on {
+            self.editor.on = false;
+            self.save_card_fields();
+            return;
+        }
+        let list = pages::pages(self.snapshot());
+        if self.pager.current == Page::Overview {
+            if let Some(p) = list.get(1).cloned() {
+                self.pager.pick(&list, p);
+            }
+        }
+        let (live, tier) = self.tier_now();
+        if live && self.config.layout_mode == config::LayoutMode::Auto {
+            // Start from what Auto shows right now, so the edit changes what you see.
+            let id = self.current_session_id();
+            if let Some(sess) = id.and_then(|id| self.snapshot().sessions.iter().find(|s| s.id == id).cloned()) {
+                self.config.layouts.live.tiers[tier.index()] = crate::layout::auto::live(&sess, tier);
+            }
+            self.config.layout_mode = config::LayoutMode::Custom;
+            self.save_card_fields();
+        }
+        self.editor = edit::Editor::default();
+        self.editor.on = true;
+    }
+
+    fn apply_edit(&mut self, change: edit::Change, live: bool, tier: TierId) {
+        let i = tier.index();
+        let set = if live { &mut self.config.layouts.live } else { &mut self.config.layouts.idle };
+        match change {
+            edit::Change::Layout { layout, step } => {
+                set.tiers[i] = layout;
+                if live {
+                    self.config.layout_mode = config::LayoutMode::Custom;
+                }
+                if step {
+                    self.save_card_fields();
+                } else {
+                    self.mark_dirty();
+                }
+            }
+            edit::Change::Undo => {
+                if let Some(l) = self.editor.undo.pop() {
+                    set.tiers[i] = l;
+                    self.save_card_fields();
+                }
+            }
+            edit::Change::Reset => {
+                let base = if live { crate::layout::model::presets::live_default() } else { crate::layout::model::presets::idle_default() };
+                self.editor.undo.push(set.tiers[i].clone());
+                set.tiers[i] = base.tiers[i].clone();
+                self.save_card_fields();
+            }
+            edit::Change::Done => {
+                self.editor.on = false;
+                self.save_card_fields();
+            }
+        }
+    }
+
     fn zoom(&self) -> f32 {
         let dpi = self.hwnd.map_or(96, |h| unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96));
         dpi as f32 / 96.0 * self.config.card.scale
@@ -388,12 +455,14 @@ impl CardApp {
                 command::AUTO_CLOSE if !self.pinned() && self.reason != Reason::Attention => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 command::ATTENTION => self.smart.raise(&self.config),
                 command::OVERVIEW => self.pager.pick(&list, Page::Overview),
+                command::EDIT => self.toggle_editing(),
                 _ => {}
             },
             hit::Cmd::Menu(id) => {
                 let tier = self.tier_now();
                 match id {
-                    menu::EDIT_LAYOUT => crate::win::launch(&["--settings", "--page", "layout", "--tier", &format!("{:?}", tier.1).to_lowercase(), if tier.0 { "--live" } else { "--idle" }]),
+                    menu::EDIT_LAYOUT => self.toggle_editing(),
+                    menu::LAYOUT_WINDOW => crate::win::launch(&["--settings", "--page", "layout", "--tier", &format!("{:?}", tier.1).to_lowercase(), if tier.0 { "--live" } else { "--idle" }]),
                     menu::SETTINGS => crate::win::launch(&["--settings"]),
                     menu::PIN => {
                         self.config.card.pinned = !self.config.card.pinned;
@@ -669,7 +738,9 @@ impl eframe::App for CardApp {
             (None, Some(sess)) if self.config.layout_mode == config::LayoutMode::Auto => crate::layout::auto::live(sess, tier),
             _ => set.get(tier).clone(),
         };
-        let bottom_reserve = if list.len() > 1 { 10.0 } else { 0.0 };
+        let editing = self.editor.on && self.pager.current != Page::Overview;
+        let (edit_top, edit_bottom) = edit::Editor::insets();
+        let bottom_reserve = if editing { edit_bottom } else if list.len() > 1 { 10.0 } else { 0.0 };
 
         // Slide the new page in from the side it came from.
         let since = self.pager.changed_at.elapsed().as_secs_f32();
@@ -679,7 +750,10 @@ impl eframe::App for CardApp {
         } else {
             0.0
         };
-        let page_rect = rect.translate(Vec2::new(slide, 0.0));
+        let mut page_rect = rect.translate(Vec2::new(slide, 0.0));
+        if editing {
+            page_rect.min.y += edit_top;
+        }
 
         let cheer = self.cheer.as_ref().filter(|(id, _)| self.current_session_id().as_deref() == Some(id)).map(|(_, at)| now - at);
         let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false, mascot: self.config.motion.mascot };
@@ -693,12 +767,20 @@ impl eframe::App for CardApp {
                     Page::Session(id) => snap.sessions.iter().find(|s| &s.id == id),
                     _ => None,
                 };
-                let attention = self.config.smart.attention_view && session.is_some_and(|x| !self.pager.snoozed(&x.id));
+                let attention = !editing && self.config.smart.attention_view && session.is_some_and(|x| !self.pager.snoozed(&x.id));
                 let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer, mascot_scale: self.config.motion.mascot_scale, mascot_tint: mascot_tint(&self.config, accent), minions: self.config.motion.minions, attention, expanded: self.expanded, details: self.config.smart.show_details };
                 render::page(&mut d, page_rect, &view, bottom_reserve)
             }
         };
         d.p = ui.painter().clone();
+
+        let mut edit_change = None;
+        if editing {
+            let drawn = d.m.drawn.clone();
+            let palette: Vec<crate::layout::model::Comp> = if live_set { crate::layout::model::Comp::all().collect() } else { crate::layout::model::Comp::ANYTIME.to_vec() };
+            let title = format!("Editing the {} layout · drag to move · drop on the tray to remove", tier.label());
+            edit_change = self.editor.overlay(&mut d, rect, &layout, &palette, &drawn, &title);
+        }
 
         // Page dots, and arrows on hover.
         let statuses: Vec<(Option<Status>, bool)> = list
@@ -708,9 +790,9 @@ impl eframe::App for CardApp {
                 _ => (None, false),
             })
             .collect();
-        let dot_click = render::dots(&mut d, rect, &statuses, index, self.config.smart.follow && !self.pager.held());
+        let dot_click = if editing { None } else { render::dots(&mut d, rect, &statuses, index, self.config.smart.follow && !self.pager.held()) };
         let mut arrow = 0;
-        if hovered && list.len() > 1 {
+        if hovered && list.len() > 1 && !editing {
             let shown = d.m.spring("arrows", 1.0, 300.0);
             let mid = rect.center().y;
             let mut p = d.p.clone();
@@ -728,7 +810,7 @@ impl eframe::App for CardApp {
         // The toolbar, top right, on hover.
         let s = render::scale(tier);
         let bar_area = Rect::from_min_max(Pos2::new(rect.left() + s.pad, rect.top() + 6.0), Pos2::new(rect.right() - 6.0, rect.top() + 40.0));
-        let action = widgets::chrome::toolbar(&mut d, bar_area, hovered, self.config.card.pinned, self.config.card.window_mode, tier >= TierId::Medium);
+        let action = if editing { None } else { widgets::chrome::toolbar(&mut d, bar_area, hovered, self.config.card.pinned, self.config.card.window_mode, tier >= TierId::Medium) };
         let busy = d.m.busy;
         d.m.sweep();
 
@@ -775,6 +857,9 @@ impl eframe::App for CardApp {
             Some(Click::Expand) => self.expanded = !self.expanded,
             None => {}
         }
+        if let Some(change) = edit_change {
+            self.apply_edit(change, live_set, tier);
+        }
         if let Some(action) = action {
             use widgets::chrome::ToolbarAction as A;
             match action {
@@ -786,7 +871,7 @@ impl eframe::App for CardApp {
                     self.config.card.window_mode = self.config.card.window_mode.next();
                     self.save_card_fields();
                 }
-                A::Layout => self.handle(&ctx, hit::Cmd::Menu(menu::EDIT_LAYOUT)),
+                A::Layout => self.toggle_editing(),
                 A::Resize => {
                     let size = if tier >= TierId::Medium { COMPACT_SIZE } else { EXPANDED_SIZE };
                     if let Some([x, y, w, h]) = self.hwnd.and_then(crate::win::window_rect) {

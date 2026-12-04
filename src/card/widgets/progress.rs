@@ -84,17 +84,6 @@ pub fn line(d: &mut Draw, rect: Rect, live: &Live) {
     }
 }
 
-fn step_label(live: &Live) -> String {
-    let n = live.steps.len();
-    if n == 0 {
-        return if live.is_working { "Working".into() } else { "Done".into() };
-    }
-    if live.all_done() {
-        return format!("All {n} steps done");
-    }
-    format!("Step {} of {n}", (live.current() + 1).min(n))
-}
-
 /// A ring with a tick per step and the percentage inside; the step to the right.
 pub fn ring(d: &mut Draw, rect: Rect, live: &Live) {
     let r = (rect.height() / 2.0 - 3.0).max(8.0);

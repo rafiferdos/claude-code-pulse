@@ -85,6 +85,8 @@ pub struct Motion {
     pub scope: String,
     /// Which animations are on.
     pub fx: crate::config::Effects,
+    /// Where the last page put each row, cell and component (for editing).
+    pub drawn: crate::card::edit::Drawn,
 }
 
 impl Motion {

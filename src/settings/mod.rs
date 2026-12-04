@@ -100,7 +100,7 @@ pub struct Settings {
     feed: Feed,
     hook_error: Option<String>,
     hotkey_errors: Vec<String>,
-    hotkey_drafts: [String; 5],
+    hotkey_drafts: [String; 6],
     last_status: Instant,
     dark: Option<bool>,
 }
@@ -111,7 +111,7 @@ impl Settings {
         let repaint = ctx.clone();
         let feed = Feed::start(FeedSettings { usage_polling: config.data.usage_polling, stats: false }, move || repaint.request_repaint());
         let h = &config.hotkeys;
-        let hotkey_drafts = [h.toggle.clone(), h.next.clone(), h.prev.clone(), h.mode.clone(), h.peek.clone()];
+        let hotkey_drafts = [h.toggle.clone(), h.next.clone(), h.prev.clone(), h.mode.clone(), h.peek.clone(), h.edit.clone()];
         Self {
             watch: config::Watch::new(),
             page: Page::General,
@@ -197,7 +197,7 @@ impl Settings {
             changed |= row(ui, "Pop up when a session needs you", "Permission prompts and questions bring the card up, even in Manual mode.", |ui| toggle(ui, &mut self.config.launch.attention_popups).changed());
         });
         section(ui, "Hotkeys", |ui| {
-            let names = ["Show or hide the card", "Next session", "Previous session", "Cycle window mode", "Peek (5 s on top)"];
+            let names = ["Show or hide the card", "Next session", "Previous session", "Cycle window mode", "Peek (5 s on top)", "Edit the layout on the card"];
             for (i, name) in names.iter().enumerate() {
                 let valid = self.hotkey_drafts[i].trim().is_empty() || crate::agent::hotkeys::parse(&self.hotkey_drafts[i]).is_some();
                 let about = if valid { "Like Win+Alt+P. Leave empty to turn off." } else { "Not a key combination: use modifiers (Win, Alt, Ctrl, Shift) plus one key." };
@@ -207,7 +207,7 @@ impl Settings {
                 });
                 if edited && valid {
                     let k = &mut self.config.hotkeys;
-                    let slot = [&mut k.toggle, &mut k.next, &mut k.prev, &mut k.mode, &mut k.peek];
+                    let slot = [&mut k.toggle, &mut k.next, &mut k.prev, &mut k.mode, &mut k.peek, &mut k.edit];
                     if *slot[i] != self.hotkey_drafts[i] {
                         *slot[i] = self.hotkey_drafts[i].trim().to_string();
                         changed = true;

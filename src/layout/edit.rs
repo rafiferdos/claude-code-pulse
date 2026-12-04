@@ -148,6 +148,16 @@ pub fn rank_to(l: &mut TierLayout, c: Comp, first: bool) {
     l.priority = order;
 }
 
+/// Ranks `c` just after `target`, so what you drop next to something
+/// important doesn't fall off a full card.
+pub fn rank_after(l: &mut TierLayout, c: Comp, target: Comp) {
+    let mut order = l.ordered();
+    order.retain(|x| *x != c);
+    let at = order.iter().position(|x| *x == target).map_or(order.len(), |i| i + 1);
+    order.insert(at, c);
+    l.priority = order;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +220,8 @@ mod tests {
         assert_eq!(l.ordered()[0], Files);
         rank_to(&mut l, Files, false);
         assert_eq!(*l.ordered().last().unwrap(), Files);
+        rank_after(&mut l, Files, Stats);
+        let o = l.ordered();
+        assert_eq!(o.iter().position(|c| *c == Files).unwrap(), o.iter().position(|c| *c == Stats).unwrap() + 1);
     }
 }

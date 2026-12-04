@@ -136,7 +136,9 @@ pub fn page(d: &mut Draw, rect: Rect, v: &View, bottom_reserve: f32) -> (Option<
         hero(d, &mut area, v, live, &s);
     }
     let rank = |c: Comp| v.layout.rank(c);
+    d.m.drawn = Default::default();
     for (ri, row_rect) in rows(area, &v.layout.rows, s.gap, &rank) {
+        d.m.drawn.rows.push((ri, row_rect));
         let row = &v.layout.rows[ri];
         // Too narrow for every cell: the least important give way.
         let cell_rank: Vec<usize> = row.cells.iter().map(|c| c.items.iter().map(|x| rank(*x)).min().unwrap_or(usize::MAX)).collect();
@@ -145,10 +147,12 @@ pub fn page(d: &mut Draw, rect: Rect, v: &View, bottom_reserve: f32) -> (Option<
         let weights: Vec<f32> = kept.iter().map(|&i| row.cells[i].weight).collect();
         for (&ci, cell_rect) in kept.iter().zip(columns(row_rect, &weights, s.gap)) {
             let cell = &row.cells[ci];
+            d.m.drawn.cells.push(((ri, ci), cell_rect));
             let mins: Vec<f32> = cell.items.iter().map(|c| info(*c).min + if cell.framed { crate::layout::engine::FRAME } else { 0.0 }).collect();
             let ranks: Vec<usize> = cell.items.iter().map(|c| rank(*c)).collect();
             for (ii, r) in stack(cell_rect, &mins, &ranks, s.gap) {
                 let comp = &cell.items[ii];
+                d.m.drawn.slots.push((crate::layout::edit::Slot { row: ri, cell: ci, item: ii }, r));
                 d.m.scope = format!("r{ri}c{ci}i{ii}");
                 let inner = if cell.framed {
                     let meta = info(*comp);

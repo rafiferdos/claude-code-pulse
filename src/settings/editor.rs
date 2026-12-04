@@ -22,11 +22,14 @@ pub struct Editor {
     born: Instant,
     last: Instant,
     snap: Option<(Snapshot, Snapshot, Instant)>,
+    /// A layout pasted in to import, and what happened to the last try.
+    import: String,
+    import_note: String,
 }
 
 impl Default for Editor {
     fn default() -> Self {
-        Self { live: true, tier: TierId::Medium, motion: Motion::default(), born: Instant::now(), last: Instant::now(), snap: None }
+        Self { live: true, tier: TierId::Medium, motion: Motion::default(), born: Instant::now(), last: Instant::now(), snap: None, import: String::new(), import_note: String::new() }
     }
 }
 
@@ -92,7 +95,32 @@ impl Editor {
                 ui.set_width(controls_width);
                 egui::ScrollArea::vertical().id_salt("layout-controls").auto_shrink([false, false]).show(ui, |ui| {
                     let set = if live { &mut config.layouts.live } else { &mut config.layouts.idle };
-                    let edited = controls(ui, set, tier, live);
+                    let mut edited = controls(ui, set, tier, live);
+                    egui::CollapsingHeader::new("Share a layout").id_salt("share").show(ui, |ui| {
+                        ui.label(RichText::new("Copies all four sizes as text you can send or keep. Paste one here to use it.").weak().size(11.5));
+                        if ui.button("Copy this layout").clicked() {
+                            ui.ctx().copy_text(serde_json::to_string_pretty(&*set).unwrap_or_default());
+                            self.import_note = "Copied.".into();
+                        }
+                        ui.add(egui::TextEdit::multiline(&mut self.import).hint_text("Paste a layout here").desired_rows(3).desired_width(f32::INFINITY));
+                        if ui.add_enabled(!self.import.trim().is_empty(), egui::Button::new("Use the pasted layout")).clicked() {
+                            match serde_json::from_str::<TierSet>(self.import.trim()) {
+                                Ok(mut layout) => {
+                                    let mut check = crate::layout::model::Layouts { live: layout.clone(), idle: layout.clone() };
+                                    check.repair();
+                                    layout = check.live;
+                                    *set = layout;
+                                    edited = true;
+                                    self.import.clear();
+                                    self.import_note = "Layout imported.".into();
+                                }
+                                Err(e) => self.import_note = format!("That isn't a Pulse layout ({e})."),
+                            }
+                        }
+                        if !self.import_note.is_empty() {
+                            ui.label(RichText::new(&self.import_note).weak());
+                        }
+                    });
                     if edited && live {
                         config.layout_mode = config::LayoutMode::Custom;
                     }

@@ -10,6 +10,7 @@ pub const NEXT: i32 = 2;
 pub const PREV: i32 = 3;
 pub const MODE: i32 = 4;
 pub const PEEK: i32 = 5;
+pub const EDIT: i32 = 6;
 
 /// (modifiers, virtual key) for "Ctrl+Shift+K" and the like; None if unknown.
 pub fn parse(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
@@ -60,7 +61,7 @@ pub fn parse(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 /// Registers every hotkey; returns a line per one that failed.
 pub fn register(hwnd: HWND, keys: &Hotkeys) -> Vec<String> {
     let mut errors = Vec::new();
-    for (id, name, combo) in [(TOGGLE, "Show/hide card", &keys.toggle), (NEXT, "Next session", &keys.next), (PREV, "Previous session", &keys.prev), (MODE, "Window mode", &keys.mode), (PEEK, "Peek", &keys.peek)] {
+    for (id, name, combo) in [(TOGGLE, "Show/hide card", &keys.toggle), (NEXT, "Next session", &keys.next), (PREV, "Previous session", &keys.prev), (MODE, "Window mode", &keys.mode), (PEEK, "Peek", &keys.peek), (EDIT, "Edit layout", &keys.edit)] {
         if combo.trim().is_empty() {
             continue;
         }
@@ -77,7 +78,7 @@ pub fn register(hwnd: HWND, keys: &Hotkeys) -> Vec<String> {
 }
 
 pub fn unregister(hwnd: HWND) {
-    for id in [TOGGLE, NEXT, PREV, MODE, PEEK] {
+    for id in [TOGGLE, NEXT, PREV, MODE, PEEK, EDIT] {
         unsafe {
             let _ = UnregisterHotKey(Some(hwnd), id);
         }
