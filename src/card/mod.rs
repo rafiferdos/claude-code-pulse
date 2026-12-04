@@ -122,6 +122,15 @@ pub fn window_of(cc: &eframe::CreationContext) -> Option<HWND> {
 }
 
 /// The card's window, from another process.
+/// The character's own colour, when the person picked one.
+pub fn mascot_tint(config: &Config, accent: Color32) -> Option<Color32> {
+    match config.motion.mascot_color {
+        config::MascotColor::Work => None,
+        config::MascotColor::Accent => Some(accent),
+        config::MascotColor::Fixed => config::parse_hex(&config.motion.mascot_fixed).map(|[r, g, b]| Color32::from_rgb(r, g, b)),
+    }
+}
+
 pub fn find_card() -> Option<HWND> {
     let title = crate::win::wide(TITLE);
     let class = crate::win::wide("ClaudePulse.Card");
@@ -663,7 +672,7 @@ impl eframe::App for CardApp {
         let page_rect = rect.translate(Vec2::new(slide, 0.0));
 
         let cheer = self.cheer.as_ref().filter(|(id, _)| self.current_session_id().as_deref() == Some(id)).map(|(_, at)| now - at);
-        let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false };
+        let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false, mascot: self.config.motion.mascot };
         if slide != 0.0 {
             d.p.multiply_opacity(1.0 - slide.abs() / (rect.width() * 0.18) * 0.7);
         }
@@ -675,7 +684,7 @@ impl eframe::App for CardApp {
                     _ => None,
                 };
                 let attention = self.config.smart.attention_view && session.is_some_and(|x| !self.pager.snoozed(&x.id));
-                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer, attention, expanded: self.expanded, details: self.config.smart.show_details };
+                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer, mascot_scale: self.config.motion.mascot_scale, mascot_tint: mascot_tint(&self.config, accent), minions: self.config.motion.minions, attention, expanded: self.expanded, details: self.config.smart.show_details };
                 render::page(&mut d, page_rect, &view, bottom_reserve)
             }
         };

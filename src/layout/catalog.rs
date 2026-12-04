@@ -49,5 +49,7 @@ pub fn info(c: Comp) -> Info {
         Streak => i("Streak", "Days in a row with Claude", LucideIcon::Flame, 30.0, 24.0, true),
         NextReset => i("Next reset", "Countdown to the next limit reset", LucideIcon::Hourglass, 28.0, 20.0, true),
         Clock => i("Clock", "The time of day", LucideIcon::Clock, 40.0, 24.0, true),
+        Buddy => i("Buddy", "Your character, big, saying what Claude is doing", LucideIcon::Smile, 120.0, 56.0, false),
+        Squad => i("Squad", "Each subagent as a little character with its task", LucideIcon::Users, 90.0, 44.0, false),
     }
 }

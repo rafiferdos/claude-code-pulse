@@ -146,10 +146,12 @@ pub enum Comp {
     Streak,
     NextReset,
     Clock,
+    Buddy,
+    Squad,
 }
 
 impl Comp {
-    pub const LIVE: [Comp; 18] = [
+    pub const LIVE: &'static [Comp] = &[
         Comp::Stats,
         Comp::Plan,
         Comp::Activity,
@@ -168,11 +170,13 @@ impl Comp {
         Comp::LastError,
         Comp::Summary,
         Comp::Progress,
+        Comp::Buddy,
+        Comp::Squad,
     ];
-    pub const ANYTIME: [Comp; 10] = [Comp::Today, Comp::Week, Comp::DayBars, Comp::Heatmap, Comp::Recent, Comp::Projects, Comp::Models, Comp::Streak, Comp::NextReset, Comp::Clock];
+    pub const ANYTIME: &'static [Comp] = &[Comp::Today, Comp::Week, Comp::DayBars, Comp::Heatmap, Comp::Recent, Comp::Projects, Comp::Models, Comp::Streak, Comp::NextReset, Comp::Clock];
 
     pub fn all() -> impl Iterator<Item = Comp> {
-        Self::LIVE.into_iter().chain(Self::ANYTIME)
+        Self::LIVE.iter().chain(Self::ANYTIME).copied()
     }
 }
 

@@ -43,6 +43,12 @@ pub struct View<'a> {
     pub layout: &'a TierLayout,
     pub mascot: Mascot,
     pub cheer: Option<f32>,
+    /// How big the character is (1 = the tier's size).
+    pub mascot_scale: f32,
+    /// One colour for the character, instead of the colour of the work.
+    pub mascot_tint: Option<Color32>,
+    /// Little characters for subagents.
+    pub minions: bool,
     /// Show this session's request large when it needs the person.
     pub attention: bool,
     /// The attention page gives the request all the room.
@@ -78,8 +84,17 @@ pub fn status_color(status: Status, d: &Draw) -> Color32 {
 }
 
 /// The whole page. Returns where the mascot stands (for confetti) and any click.
+/// The tier's scale with the character grown to the person's size.
+fn scaled(v: &View) -> Scale {
+    let mut s = scale(v.tier);
+    let px = (s.pip_px * v.mascot_scale.clamp(0.75, 3.0)).round().max(1.0);
+    s.track_h += (px - s.pip_px) * 11.0;
+    s.pip_px = px;
+    s
+}
+
 pub fn page(d: &mut Draw, rect: Rect, v: &View, bottom_reserve: f32) -> (Option<Pos2>, Option<Click>) {
-    let s = scale(v.tier);
+    let s = scaled(v);
     let mut area = rect.shrink(s.pad);
     area.max.y -= bottom_reserve;
     let mut click = None;
@@ -183,12 +198,24 @@ fn mood(d: &Draw, live: &Live, v: &View) -> Mood {
     } else {
         d.t.muted_fg
     };
+    let asleep = finished && live.started_at > 0 && live.idle_for() > Duration::from_secs(120);
+    let status = v.session.map_or(crate::data::model::Status::Idle, |x| x.status);
+    let cheering = v.cheer.is_some_and(|c| c < 1.2);
+    let agents = if v.minions {
+        live.agents.iter().map(|a| {
+            let (c, prop) = super::widgets::sprites::agent_look(&a.kind);
+            (c, prop, a.is_live, a.is_failed)
+        }).collect()
+    } else {
+        Vec::new()
+    };
     Mood {
         mascot: v.mascot,
-        color: accent,
+        color: if finished && !all_done { accent } else { v.mascot_tint.unwrap_or(accent) },
+        action: super::widgets::sprites::action_for(live, status, asleep, cheering),
+        agents,
         bubble: if !finished { cat_icon } else if all_done { LucideIcon::Check } else { LucideIcon::Pause },
         walking: live.is_working,
-        asleep: finished && live.started_at > 0 && live.idle_for() > Duration::from_secs(120),
         cheer: v.cheer,
     }
 }
@@ -447,6 +474,11 @@ fn component(d: &mut Draw, c: Comp, r: Rect, v: &View, live: &Live, s: &Scale, f
         Comp::Streak => idle::streak(d, r, &snap.stats),
         Comp::NextReset => idle::next_reset(d, r, &snap.limits, &snap.limits_note),
         Comp::Clock => idle::clock(d, r),
+        Comp::Buddy => {
+            let m = mood(d, live, v);
+            super::widgets::buddy::buddy(d, r, live, v.mascot, m.action, m.color, v.minions);
+        }
+        Comp::Squad => super::widgets::buddy::squad(d, r, live, v.mascot),
     }
     let _ = framed;
     None

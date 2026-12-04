@@ -117,6 +117,18 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     let actions_h = if compact { 26.0 } else { 32.0 };
     let bottom = area.bottom() - actions_h - 6.0;
 
+    // With room to spare, the character stands at the side, waving for you.
+    let stage = !compact && area.width() > 520.0 && area.height() > 220.0;
+    let cpx = ((area.height() - 80.0) / 24.0).clamp(3.0, 7.0).floor();
+    let area_full = area;
+    let area = if stage { Rect::from_min_max(area.min, Pos2::new(area.right() - 14.0 * cpx - 24.0, area.bottom())) } else { area };
+    if stage {
+        let feet = Pos2::new(area_full.right() - 8.0 * cpx, area_full.bottom() - 52.0);
+        d.p.rect_filled(Rect::from_center_size(Pos2::new(feet.x, feet.y + 1.0), Vec2::new(11.0 * cpx, 2.0)), CornerRadius::same(1), d.t.muted);
+        let moving = d.m.enabled && d.m.fx.mascot_walk;
+        super::sprites::draw(&d.p, d.mascot_or_robot(), super::sprites::Action::Alert, feet, cpx, color, super::sprites::Prop::None, d.m.now, moving);
+    }
+
     // The headline: the question itself, or what Claude wants to do.
     let size = if compact { title_size } else { title_size * 1.08 };
     let rows = if compact || expanded { 1 } else { 2 };
@@ -197,7 +209,7 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     }
     let foot = ay + actions_h / 2.0 + 14.0;
     if !compact && area.bottom() - foot >= 40.0 {
-        context(d, Rect::from_min_max(Pos2::new(area.left(), area.bottom() - 40.0), area.max), s);
+        context(d, Rect::from_min_max(Pos2::new(area.left(), area.bottom() - 40.0), area_full.max), s);
     }
     act
 }

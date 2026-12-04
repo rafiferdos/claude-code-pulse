@@ -189,7 +189,9 @@ pub fn agents(d: &mut Draw, rect: Rect, live: &Live) {
         let age = d.m.age(&format!("agent-{}-{}", a.kind, a.start_time));
         let mut p = d.p.clone();
         p.multiply_opacity(ease_out_cubic(age / 0.35));
-        tile(&p, Rect::from_min_size(Pos2::new(rect.left(), y + 2.0), Vec2::splat(22.0)), color, LucideIcon::Bot, if a.is_live { (d.m.now * 3.0).sin() * 0.5 + 0.5 } else { 0.0 });
+        let (look, prop) = super::sprites::agent_look(&a.kind);
+        let (act, body) = if a.is_failed { (super::sprites::Action::Sad, d.t.muted_fg) } else if a.is_live { (super::sprites::Action::Walk, look) } else { (super::sprites::Action::Idle, look) };
+        super::sprites::draw(&p, d.mascot_or_robot(), act, Pos2::new(rect.left() + 11.0, y + 25.0), 1.8, body, prop, d.m.now + slot as f32 * 0.3, d.m.enabled && a.is_live);
         let end = if a.is_live { now_ms() } else { a.ended_at.max(a.start_time) };
         let took = span_secs(end.saturating_sub(a.start_time) / 1000);
         let right = text(&p, Pos2::new(rect.right(), y + 9.0), Align2::RIGHT_CENTER, &format!("{} tok", tokens(a.tokens)), font(11.0, true), d.t.fg);
@@ -207,7 +209,7 @@ pub fn agents(d: &mut Draw, rect: Rect, live: &Live) {
     }
 }
 
-fn span_secs(secs: u64) -> String {
+pub fn span_secs(secs: u64) -> String {
     if secs < 60 { format!("{secs}s") } else { crate::data::model::duration(secs * 1000) }
 }
 

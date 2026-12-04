@@ -64,6 +64,9 @@ pub fn working() -> Live {
         agents: vec![
             Agent { kind: "Explore".into(), desc: "Find discount edge cases".into(), is_live: false, start_time: now - 131_000, ended_at: now - 90_000, tokens: 18_400, samples: vec![2.0, 5.0, 9.0, 7.0, 12.0, 6.0], ..Agent::default() },
             Agent { kind: "general-purpose".into(), desc: "Check API docs".into(), is_live: true, start_time: now - 20_000, tokens: 3_100, samples: vec![1.0, 3.0, 2.0, 6.0], ..Agent::default() },
+            Agent { kind: "Plan".into(), desc: "Sketch the refund flow".into(), is_live: true, start_time: now - 48_000, tokens: 9_800, samples: vec![2.0, 4.0, 6.0, 5.0, 8.0], ..Agent::default() },
+            Agent { kind: "code-reviewer".into(), desc: "Review pricing.rs".into(), is_live: true, start_time: now - 12_000, tokens: 1_900, samples: vec![1.0, 2.0, 4.0], ..Agent::default() },
+            Agent { kind: "test-runner".into(), desc: "Run the slow suite".into(), is_live: false, is_failed: true, start_time: now - 300_000, ended_at: now - 200_000, tokens: 4_200, samples: vec![3.0, 2.0, 1.0], ..Agent::default() },
         ],
         ctx: Ctx { percent: 38.0, tokens: 76_000, window: 200_000 },
         sys: sys(),
@@ -223,6 +226,11 @@ pub fn from_file(path: &Path) -> Option<Snapshot> {
     match path.to_str() {
         Some("demo") => return Some(snapshot()),
         Some("idle") => return Some(idle_snapshot()),
+        Some("working") => {
+            let mut snap = snapshot();
+            snap.sessions.retain(|x| x.id == "demo-1");
+            return Some(snap);
+        }
         Some("question") => {
             let mut snap = snapshot();
             snap.sessions.retain(|x| x.id != "demo-2");

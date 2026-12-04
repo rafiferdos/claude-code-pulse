@@ -219,6 +219,11 @@ pub enum MotionPreset {
 pub enum Mascot {
     #[default]
     Robot,
+    Cat,
+    Ghost,
+    Slime,
+    Astronaut,
+    Duck,
     Comet,
     Dot,
     None,
@@ -271,11 +276,55 @@ pub struct MotionPrefs {
     pub celebration: Celebration,
     /// Used when `preset` is Custom.
     pub custom: Effects,
+    /// 0.75 ..= 3.0: how big the character is.
+    pub mascot_scale: f32,
+    pub mascot_color: MascotColor,
+    /// `#rrggbb`, used when `mascot_color` is Fixed.
+    pub mascot_fixed: String,
+    /// Little characters for running subagents.
+    pub minions: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MascotColor {
+    /// The colour of the work it's doing.
+    #[default]
+    Work,
+    Accent,
+    Fixed,
+}
+
+impl Mascot {
+    pub const ALL: [Mascot; 9] = [Mascot::Robot, Mascot::Cat, Mascot::Ghost, Mascot::Slime, Mascot::Astronaut, Mascot::Duck, Mascot::Comet, Mascot::Dot, Mascot::None];
+    pub fn label(self) -> &'static str {
+        match self {
+            Mascot::Robot => "Pip the robot",
+            Mascot::Cat => "Byte the cat",
+            Mascot::Ghost => "Blip the ghost",
+            Mascot::Slime => "Gloop the slime",
+            Mascot::Astronaut => "Nova the astronaut",
+            Mascot::Duck => "Quack the duck",
+            Mascot::Comet => "Comet",
+            Mascot::Dot => "Dot",
+            Mascot::None => "None",
+        }
+    }
 }
 
 impl Default for MotionPrefs {
     fn default() -> Self {
-        Self { preset: MotionPreset::Full, speed: 1.0, mascot: Mascot::Robot, celebration: Celebration::Confetti, custom: Effects::default() }
+        Self {
+            preset: MotionPreset::Full,
+            speed: 1.0,
+            mascot: Mascot::Robot,
+            celebration: Celebration::Confetti,
+            custom: Effects::default(),
+            mascot_scale: 1.0,
+            mascot_color: MascotColor::Work,
+            mascot_fixed: "#D97757".into(),
+            minions: true,
+        }
     }
 }
 

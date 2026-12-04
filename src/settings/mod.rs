@@ -311,15 +311,33 @@ impl Settings {
             }
         });
         section(ui, "Characters", |ui| {
-            changed |= row(ui, "Progress marker", "", |ui| {
+            changed |= row(ui, "Character", "Who walks the progress track and acts out what Claude is doing.", |ui| {
                 let mut ch = false;
-                ui.horizontal(|ui| {
-                    for (x, l) in [(Mascot::Robot, "Robot"), (Mascot::Comet, "Comet"), (Mascot::Dot, "Dot"), (Mascot::None, "None")] {
-                        ch |= ui.selectable_value(&mut m.mascot, x, l).changed();
+                egui::ComboBox::from_id_salt("mascot").selected_text(m.mascot.label()).width(220.0).show_ui(ui, |ui| {
+                    for x in Mascot::ALL {
+                        ch |= ui.selectable_value(&mut m.mascot, x, x.label()).changed();
                     }
                 });
                 ch
             });
+            changed |= row(ui, "Character size", "Bigger characters make the track row taller.", |ui| ui.add(egui::Slider::new(&mut m.mascot_scale, 0.75..=3.0).step_by(0.25).suffix("×")).changed());
+            changed |= row(ui, "Character colour", "", |ui| {
+                let mut ch = false;
+                ui.horizontal(|ui| {
+                    for (x, l) in [(crate::config::MascotColor::Work, "Colour of the work"), (crate::config::MascotColor::Accent, "Accent"), (crate::config::MascotColor::Fixed, "My colour")] {
+                        ch |= ui.selectable_value(&mut m.mascot_color, x, l).changed();
+                    }
+                    if m.mascot_color == crate::config::MascotColor::Fixed {
+                        let mut rgb = crate::config::parse_hex(&m.mascot_fixed).unwrap_or([217, 119, 87]);
+                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                            m.mascot_fixed = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                            ch = true;
+                        }
+                    }
+                });
+                ch
+            });
+            changed |= row(ui, "Subagent sidekicks", "A little character per subagent, each kind in its own colour.", |ui| toggle(ui, &mut m.minions).changed());
             changed |= row(ui, "When a plan finishes", "", |ui| {
                 let mut ch = false;
                 ui.horizontal(|ui| {

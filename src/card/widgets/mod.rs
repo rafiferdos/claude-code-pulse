@@ -2,12 +2,14 @@
 //! anatomy: card panels, badges, progress bars, ghost buttons and tooltips.
 
 pub mod attention;
+pub mod buddy;
 pub mod charts;
 pub mod chrome;
 pub mod idle;
 pub mod lists;
 pub mod numbers;
 pub mod progress;
+pub mod sprites;
 pub mod track;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -27,9 +29,16 @@ pub struct Draw<'a> {
     pub accent: Color32,
     /// Drawing in the layout editor: clicks don't act.
     pub preview: bool,
+    /// The person's character, for icons drawn as characters.
+    pub mascot: crate::config::Mascot,
 }
 
 impl Draw<'_> {
+    /// The character to draw small things with (sprites only).
+    pub fn mascot_or_robot(&self) -> crate::config::Mascot {
+        if sprites::is_sprite(self.mascot) { self.mascot } else { crate::config::Mascot::Robot }
+    }
+
     pub fn id(&self, key: &str) -> egui::Id {
         egui::Id::new(("pip", self.m.scope.as_str(), key))
     }

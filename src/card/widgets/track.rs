@@ -7,7 +7,7 @@ use lucide_icons::Icon as LucideIcon;
 use super::{check, hgrad, icon, text, Draw};
 use crate::card::anim::{ease_out_back, ease_out_cubic};
 use crate::data::model::Live;
-use crate::card::theme::{font, hex, kind, shade, DONE, PLAN};
+use crate::card::theme::{font, kind, DONE, PLAN};
 
 /// How far along the plan is, 0..=1: each step owns an equal segment, a
 /// finished step fills its segment and the step being worked on fills half.
@@ -33,69 +33,11 @@ pub struct Mood {
     pub color: Color32,
     pub bubble: LucideIcon,
     pub walking: bool,
-    pub asleep: bool,
     /// Seconds since the plan was finished, for the victory hop.
     pub cheer: Option<f32>,
-}
-
-const PIP: [&str; 9] = [
-    ".....aa.....",
-    "......o.....",
-    "..oooooooo..",
-    ".obbbbbbbbo.",
-    ".obwwbbwwbo.",
-    ".obwkbbwkbo.",
-    ".obbbbbbbbo.",
-    ".obbbmmbbbo.",
-    "..oooooooo..",
-];
-const LEGS_A: [&str; 2] = ["...oo..oo...", "...oo..oo..."];
-const LEGS_B: [&str; 2] = ["..oo....oo..", ".oo......oo."];
-
-/// Pip with its feet centred on `feet`.
-fn pip(d: &Draw, feet: Pos2, px: f32, mood: &Mood, now: f32) {
-    let color = mood.color;
-    let pal = |ch: char| match ch {
-        'o' => Some(shade(color, -0.55)),
-        'b' => Some(color),
-        'w' => Some(Color32::WHITE),
-        'k' => Some(hex(0x1A1A1A)),
-        'm' => Some(shade(color, -0.65)),
-        'a' => Some(shade(color, 0.55)),
-        _ => None,
-    };
-    let phase = (now / 0.2) as u32 % 2 == 1 && d.m.fx.mascot_walk;
-    let breathe = if mood.asleep { ((now * 1.3).sin() * 0.5 + 0.5) * px * 0.5 } else { 0.0 };
-    let bob = if mood.walking && phase { -px * 0.5 } else { 0.0 } + breathe;
-    let origin = Pos2::new(feet.x - 6.0 * px, feet.y - 11.0 * px);
-    let put = |rows: &[&str], y0: usize, dy: f32| {
-        for (y, row) in rows.iter().enumerate() {
-            for (x, ch) in row.chars().enumerate() {
-                if let Some(c) = pal(ch) {
-                    let min = origin + Vec2::new(x as f32 * px, (y0 + y) as f32 * px + dy);
-                    d.p.rect_filled(Rect::from_min_size(min, Vec2::splat(px)), 0, c);
-                }
-            }
-        }
-    };
-    // Antenna light blinks while working.
-    put(&PIP, 0, bob);
-    if mood.walking && (now * 2.0).fract() < 0.5 {
-        let min = origin + Vec2::new(5.0 * px, bob);
-        d.p.rect_filled(Rect::from_min_size(min, Vec2::new(2.0 * px, px)), 0, Color32::WHITE.gamma_multiply(0.8));
-    }
-    put(if mood.walking && phase { &LEGS_B } else { &LEGS_A }, 9, 0.0);
-    let lids = mood.asleep || now % 3.4 > 3.18;
-    if lids {
-        let min = origin + Vec2::new(2.0 * px, 4.0 * px + bob);
-        d.p.rect_filled(Rect::from_min_size(min, Vec2::new(8.0 * px, 2.0 * px)), 0, color);
-        if mood.asleep {
-            for eye in [2.0, 6.0] {
-                let min = origin + Vec2::new((eye + 0.0) * px, 5.0 * px + bob);
-                d.p.rect_filled(Rect::from_min_size(min, Vec2::new(2.0 * px, px * 0.6)), 0, shade(color, -0.6));
-            }
-        }
-    }
+    pub action: super::sprites::Action,
+    /// Subagents: colour, prop, still running, failed.
+    pub agents: Vec<(Color32, super::sprites::Prop, bool, bool)>,
 }
 
 /// A glowing head with a fading tail behind it.
@@ -185,8 +127,30 @@ pub fn track(d: &mut Draw, rect: Rect, live: &Live, mood: &Mood, px: f32) -> Pos
             feet.y -= (k * std::f32::consts::PI).sin().abs() * 10.0 * (1.0 - cheer / 0.9);
         }
     }
+    if super::sprites::is_sprite(mood.mascot) {
+        use super::sprites::{draw, Action};
+        // Subagents: running ones follow behind, finished ones wait at the flag.
+        let mpx = (px * 0.6).max(1.2);
+        let (mut behind, mut waiting) = (0, 0);
+        for (i, (color, prop, live_now, failed)) in mood.agents.iter().enumerate().take(6) {
+            let (x, act, c) = if *live_now {
+                behind += 1;
+                (feet.x - (5.0 * px + 6.0 * mpx) - (behind - 1) as f32 * 10.0 * mpx, Action::Walk, *color)
+            } else {
+                waiting += 1;
+                (at(1.0) - 8.0 * px - (waiting - 1) as f32 * 10.0 * mpx, if *failed { Action::Sad } else { Action::Idle }, if *failed { t.muted_fg } else { *color })
+            };
+            if x > rect.left() - 2.0 {
+                draw(&d.p, mood.mascot, act, Pos2::new(x, rail_y - dot * 0.5), mpx, c, *prop, d.m.now + i as f32 * 0.37, d.m.enabled && d.m.fx.mascot_walk);
+            }
+        }
+        if mood.agents.len() > 6 {
+            text(&d.p, Pos2::new(rect.left() + 4.0, rect.top() + 6.0), Align2::LEFT_CENTER, &format!("+{} agents", mood.agents.len() - 6), font(10.5, true), t.muted_fg);
+        }
+        draw(&d.p, mood.mascot, mood.action, feet, px, mood.color, super::sprites::Prop::None, d.m.now, d.m.enabled && d.m.fx.mascot_walk);
+        return feet;
+    }
     match mood.mascot {
-        crate::config::Mascot::Robot => pip(d, feet, px, mood, d.m.now),
         crate::config::Mascot::Comet => comet(d, feet, px, mood, pos),
         crate::config::Mascot::Dot => {
             let pulse = if mood.walking && d.m.fx.pulse { (d.m.now * 3.0).sin() * 0.5 + 0.5 } else { 0.0 };
@@ -194,23 +158,14 @@ pub fn track(d: &mut Draw, rect: Rect, live: &Live, mood: &Mood, px: f32) -> Pos
             d.p.circle_filled(Pos2::new(feet.x, rail_y), dot - 1.0, mood.color);
             return feet;
         }
-        crate::config::Mascot::None => return feet,
+        _ => return feet,
     }
     let float = if d.m.enabled { (d.m.now * 3.0).sin() * 1.2 } else { 0.0 };
     let b = 8.0 * px;
-    // Near the flag the bubble flips to the left so it stays on the card.
     let side = if pos > 0.82 { -7.0 * px - b } else { 7.0 * px };
     let bubble = Rect::from_min_size(Pos2::new(feet.x + side, feet.y - 8.0 * px - b / 2.0 + float), Vec2::splat(b));
-    if mood.asleep {
-        for k in 0..3 {
-            let phase = ((d.m.now * 0.5) + k as f32 / 3.0).fract();
-            let p = Pos2::new(feet.x + side.signum() * (7.0 * px + phase * 10.0), feet.y - 8.0 * px - phase * 14.0);
-            text(&d.p, p, Align2::CENTER_CENTER, "z", font(8.0 + phase * 5.0, true), t.muted_fg.gamma_multiply(1.0 - phase));
-        }
-    } else {
-        d.p.rect_filled(bubble, CornerRadius::same((b * 0.3) as u8), mood.color.gamma_multiply(0.22));
-        icon(&d.p, bubble.center(), mood.bubble, b * 0.66, mood.color);
-    }
+    d.p.rect_filled(bubble, CornerRadius::same((b * 0.3) as u8), mood.color.gamma_multiply(0.22));
+    icon(&d.p, bubble.center(), mood.bubble, b * 0.66, mood.color);
     feet
 }
 
