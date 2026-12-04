@@ -64,6 +64,8 @@ mod menu {
     pub const LAYOUT_WINDOW: u32 = 17;
     pub const CALM: u32 = 18;
     pub const FOCUS: u32 = 19;
+    pub const COPY_RESUME: u32 = 21;
+    pub const OPEN_FOLDER: u32 = 22;
     pub const SKIN: u32 = 60; // + index
     pub const MODE: u32 = 20; // + index
     pub const STYLE: u32 = 30; // + index
@@ -332,6 +334,13 @@ impl CardApp {
         let tier = self.tier_now();
         m.push((menu::EDIT_LAYOUT, if self.editor.on { "Stop editing the layout".into() } else { format!("Edit layout here ({})", tier.1.label()) }, self.editor.on));
         m.push((menu::LAYOUT_WINDOW, "Layout editor window…".into(), false));
+        if let Some(s) = self.current_session_id().and_then(|id| self.snapshot().sessions.iter().find(|s| s.id == id).cloned()) {
+            m.push((menu::COPY_RESUME, "Copy resume command".into(), false));
+            if !s.cwd.is_empty() {
+                m.push((menu::OPEN_FOLDER, format!("Open {} folder", s.project), false));
+            }
+            m.push((0, String::new(), false));
+        }
         m.push((menu::SETTINGS, "Settings…".into(), false));
         m.push((menu::FOCUS, "Focus mode".into(), self.config.card.focus));
         m.push((menu::CALM, "Calm mode".into(), self.config.card.calm));
@@ -468,6 +477,16 @@ impl CardApp {
                     menu::EDIT_LAYOUT => self.toggle_editing(),
                     menu::LAYOUT_WINDOW => crate::win::launch(&["--settings", "--page", "layout", "--tier", &format!("{:?}", tier.1).to_lowercase(), if tier.0 { "--live" } else { "--idle" }]),
                     menu::SETTINGS => crate::win::launch(&["--settings"]),
+                    menu::COPY_RESUME => {
+                        if let Some(id) = self.current_session_id() {
+                            ctx.copy_text(format!("claude --resume {id}"));
+                        }
+                    }
+                    menu::OPEN_FOLDER => {
+                        if let Some(s) = self.current_session_id().and_then(|id| self.snapshot().sessions.iter().find(|s| s.id == id).cloned()) {
+                            let _ = std::process::Command::new("explorer").arg(&s.cwd).spawn();
+                        }
+                    }
                     menu::FOCUS | menu::CALM => {
                         let mut on_disk = config::load();
                         if id == menu::FOCUS {
@@ -919,10 +938,14 @@ impl eframe::App for CardApp {
         let working = snap.any_working();
         let repaint = if busy || self.confetti.is_active() || self.cheer.is_some() || now < 0.6 || self.glide.is_some() {
             16
-        } else if working || snap.attention().is_some() || hovered {
+        } else if (working || snap.attention().is_some()) && motion_on {
+            // Pixel sprites and the step sweep read fine at 20 fps.
+            50
+        } else if hovered {
             33
         } else {
-            250
+            // Only the clock moves.
+            500
         };
         ctx.request_repaint_after(Duration::from_millis(repaint));
         hit::commit(ctx.pixels_per_point());

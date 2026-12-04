@@ -266,9 +266,25 @@ pub struct Session {
     /// The git branch of its folder, if any.
     #[serde(default)]
     pub branch: String,
+    /// Its folder: only to open it on request; never shown or saved.
+    #[serde(skip)]
+    pub cwd: String,
 }
 
 impl Session {
+    /// Working but nothing new for a while (4 min; 10 while a tool runs), or
+    /// the last three calls all failed.
+    pub fn stuck(&self, now: u64) -> bool {
+        if self.status != Status::Working {
+            return false;
+        }
+        let quiet = now.saturating_sub(self.last_ms);
+        let running = self.live.log.iter().any(|a| a.is_live);
+        let limit = if running { 600_000 } else { 240_000 };
+        let tail: Vec<_> = self.live.log.iter().rev().filter(|a| !a.is_live).take(3).collect();
+        (self.last_ms > 0 && quiet > limit) || (tail.len() == 3 && tail.iter().all(|a| a.is_error))
+    }
+
     pub fn needs_you(&self) -> bool {
         self.status.needs_you()
     }

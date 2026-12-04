@@ -131,6 +131,7 @@ pub fn sessions() -> Vec<Session> {
         ask: None,
         waiting_since: 0,
         branch: "feat/discounts".into(),
+        cwd: String::new(),
     };
     let bash = serde_json::json!({"command": "terraform apply -auto-approve \\\n  -var-file=staging.tfvars \\\n  -target=module.web", "description": "Apply the staging plan"});
     let waiting = Session { ask: Some(super::ask::summarize("Bash", &bash)), waiting_since: now - 72_000, ..s("demo-2", Source::Terminal, "infra", "Plan the staging rollout", Status::Permission, "Allow Bash: terraform apply?", waiting()) };

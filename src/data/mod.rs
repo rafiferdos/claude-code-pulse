@@ -252,8 +252,9 @@ impl Worker {
                 } else {
                     (None, 0)
                 };
-                let branch = git_branch(if entry.cwd.is_empty() { state.map_or("", |s| s.cwd.as_str()) } else { &entry.cwd });
-                Session { id: entry.session_id.clone(), pid: entry.pid, source: entry.source(), project, title, status, detail, live, last_ms: last, ask, waiting_since, branch }
+                let cwd = if entry.cwd.is_empty() { state.map_or("", |s| s.cwd.as_str()) } else { &entry.cwd }.to_string();
+                let branch = git_branch(&cwd);
+                Session { id: entry.session_id.clone(), pid: entry.pid, source: entry.source(), project, title, status, detail, live, last_ms: last, ask, waiting_since, branch, cwd }
             })
             .collect();
         order(&mut sessions);

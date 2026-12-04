@@ -218,6 +218,7 @@ struct Seen {
     errors: usize,
     agents_live: usize,
     agents_done: usize,
+    stuck: bool,
 }
 
 fn seen(s: &Session) -> Seen {
@@ -228,6 +229,7 @@ fn seen(s: &Session) -> Seen {
         errors: s.live.log.iter().filter(|a| a.is_error).count(),
         agents_live: s.live.agents.iter().filter(|a| a.is_live).count(),
         agents_done: s.live.agents.iter().filter(|a| !a.is_live && !a.is_failed).count(),
+        stuck: s.stuck(crate::data::model::now_ms()),
     }
 }
 
@@ -270,7 +272,10 @@ impl Tracker {
                         out.push((id.clone(), Event::AgentStart));
                     }
                     if now.agents_done > was.agents_done {
-                        out.push((id, Event::AgentDone));
+                        out.push((id.clone(), Event::AgentDone));
+                    }
+                    if now.stuck && !was.stuck {
+                        out.push((id, Event::Stuck));
                     }
                 }
             }
@@ -345,6 +350,10 @@ mod tests {
         assert_eq!(e, vec![Event::PlanDone]);
         let e: Vec<Event> = t.update(&[session(Status::Idle, 3)], &[("5h", 96.0)]).into_iter().map(|x| x.1).collect();
         assert_eq!(e, vec![Event::Finished, Event::Limit]);
+        let mut s = session(Status::Working, 3);
+        s.last_ms = crate::data::model::now_ms() - 300_000;
+        let e: Vec<Event> = t.update(&[s], &[]).into_iter().map(|x| x.1).collect();
+        assert_eq!(e, vec![Event::Stuck], "five quiet minutes while working");
         assert!(in_quiet_hours(23, 22, 7) && in_quiet_hours(3, 22, 7) && !in_quiet_hours(12, 22, 7) && !in_quiet_hours(5, 5, 5));
     }
 }
