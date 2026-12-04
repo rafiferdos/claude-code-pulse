@@ -67,7 +67,8 @@ fn side_of(r: Rect, p: Pos2, from_tray: bool) -> Side {
     } else if fy > 1.0 - edge {
         Side::Bottom
     } else if from_tray {
-        Side::Into
+        // A new row: stacked into a full cell it could be squeezed out.
+        Side::Bottom
     } else {
         Side::Swap
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-12-04)
+
+- Editing on the card: a component dropped from the tray onto the middle of another gets its own row, instead of stacking into a full cell where it could be squeezed out.
+
 ## 0.2.0 (2026-12-04)
 
 - Attention view: the request in large type, jump to the session that needs you, open where it runs, snooze, reminders, tray balloon in fullscreen.
