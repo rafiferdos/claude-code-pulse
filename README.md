@@ -17,7 +17,23 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
 
 ## Features
 
-### Works now (v0.1)
+### New in v0.2
+
+- **Claude needs you, front and centre.** When a session waits for permission or asks a question, the card jumps to it and shows the request itself in large type: the command, the file edit or the question with its options (secrets masked). Open it in the terminal or app where it runs, or snooze it. Reminders follow at 2 and 5 minutes, and a tray balloon appears during fullscreen apps.
+- **Characters.** Six pixel characters (robot, cat, ghost, slime, astronaut, duck) that type, read, hammer, think, cheer and sleep with the work. Size them up to 3×. Each subagent gets a little sidekick in its own colour, and the Buddy and Squad components give them a stage.
+- **Auto layout and 18 presets.** Auto picks what to show from what the session is doing. A priority order decides what stays when the card shrinks.
+- **Edit the layout on the card.** Right-click › Edit layout here (or `Win+Alt+E`): drag to move, swap or remove, drag new components in from the tray, resize rows and columns, click a number to set priority, undo.
+- **New components:** Now (one-line activity), Buddy, Squad, Timeline, Errors, limit and context forecasts, Git branch, Waiting, Focus time.
+- **14 skins** with light and dark sides, a custom skin, Windows accent colour, an evening schedule, and Calm and Focus modes.
+- **Sounds.** Five synthesized sound sets plus Windows sounds, for 12 events, with quiet hours and "only when I'm elsewhere".
+- **Fades when left alone** (down to 40%), **finds free space** when windows cover it and nothing is maximized, and copies `claude --resume` for a session from the right-click menu.
+
+| Attention | Buddy |
+|---|---|
+| ![Attention view asking to run a terraform command](docs/images/attention.png) | ![Buddy component with sidekicks](docs/images/buddy.png) |
+| ![Paper skin](docs/images/skin-paper.png) | ![Midnight skin](docs/images/skin-midnight.png) |
+
+### Also included
 
 - **Every session, one card.** Pulse finds Claude Code sessions from the terminal (`claude`), IDE extensions and the Claude desktop app. Each one is labelled with where it runs.
 - **Shift + scroll to switch sessions.** A horizontal scroll or the hover arrows work too. With several sessions, an overview page lists them all.
@@ -37,6 +53,7 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
   | `Win+Alt+]` / `Win+Alt+[` | Next or previous session |
   | `Win+Alt+O` | Cycle the window mode |
   | `Win+Alt+Space` | Peek: bring the card over everything for 5 seconds |
+  | `Win+Alt+E` | Edit the layout on the card |
 
 - **Window modes.** Use the toolbar, the tray menu or the hotkey to switch between:
   - **always on top**;
@@ -76,7 +93,7 @@ Pulse reads these sources, all on your PC:
 | Source | Used for |
 |---|---|
 | `~/.claude/sessions/*.json` | Which Claude Code sessions are running, and where |
-| `~/.claude/projects/**/*.jsonl` | Plan steps, tool calls, timings, tokens and context, read incrementally. Only tool names and file *base names* are shown. |
+| `~/.claude/projects/**/*.jsonl` | Plan steps, tool calls, timings, tokens and context, read incrementally. Shows tool names and file *base names*; when Claude waits for you, also the request (command, question), with secret-looking values masked. Settings › Smart behaviour can turn request details off. |
 | Claude desktop app session records | Titles and "needs your input" state for desktop sessions |
 | Claude Code hook records (optional) | Instant permission alerts for terminal sessions |
 | Your Claude login | Plan usage limits, polled every few minutes. You can switch this off. |

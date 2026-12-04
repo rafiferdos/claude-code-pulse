@@ -1,6 +1,6 @@
 # Security
 
-Pulse reads local Claude Code files: session lists, transcripts and the desktop app's session records. It shows only metadata, such as tool names, file base names, timings and token counts. It never stores or sends prompt text or code.
+Pulse reads local Claude Code files: session lists, transcripts and the desktop app's session records. It shows metadata, such as tool names, file base names, timings and token counts. When a session waits for you, it also shows what it asks for (a command, a file edit summary, a question), with secret-looking values masked; this can be turned off in Settings › Smart behaviour. It never stores your prompt text, and nothing leaves your PC.
 
 The only network request is the optional plan-usage check to `api.anthropic.com`. It uses your existing Claude Code login and can be turned off in Settings › Data sources.
 

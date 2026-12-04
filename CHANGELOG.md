@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 (2026-12-04)
+
+- Attention view: the request in large type, jump to the session that needs you, open where it runs, snooze, reminders, tray balloon in fullscreen.
+- Six pixel characters with 11 actions, adjustable size, subagent sidekicks; Buddy and Squad components.
+- Auto layout, 18 presets, priority order, 11 new components.
+- Drag-and-drop layout editing on the card (`Win+Alt+E`), layout copy and paste.
+- 14 skins, custom skin, Windows accent, evening schedule, Calm and Focus modes.
+- Synthesized sounds for 12 events.
+- Fade when left alone, find free space, stuck detector, copy resume command, lower CPU use.
+- Fixed: Work mix legend overlapping the chart.
+
 ## 0.1.1 (2026-12-04)
 
 - The title shows the session's own name when there's no plan, instead of repeating the current tool.
