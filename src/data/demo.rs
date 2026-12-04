@@ -125,9 +125,13 @@ pub fn sessions() -> Vec<Session> {
         detail: detail.into(),
         last_ms: live.updated_at.max(now - 1000),
         live,
+        ask: None,
+        waiting_since: 0,
     };
+    let bash = serde_json::json!({"command": "terraform apply -auto-approve \\\n  -var-file=staging.tfvars \\\n  -target=module.web", "description": "Apply the staging plan"});
+    let waiting = Session { ask: Some(super::ask::summarize("Bash", &bash)), waiting_since: now - 72_000, ..s("demo-2", Source::Terminal, "infra", "Plan the staging rollout", Status::Permission, "Allow Bash: terraform apply?", waiting()) };
     vec![
-        s("demo-2", Source::Terminal, "infra", "Plan the staging rollout", Status::Permission, "Allow Bash: terraform apply?", waiting()),
+        waiting,
         s("demo-1", Source::Desktop, "storefront", "Fix cart rounding", Status::Working, "", working()),
         s("demo-3", Source::Terminal, "docs-site", "Write the setup guide", Status::Finished, "", finished()),
     ]
@@ -179,6 +183,24 @@ pub fn limits() -> Vec<Limit> {
     ]
 }
 
+/// A session that asks the person a question with options.
+pub fn question() -> Session {
+    let input = serde_json::json!({"questions": [{"question": "Which database should the cart service use?", "options": [{"label": "Postgres"}, {"label": "SQLite"}, {"label": "Keep Redis"}]}]});
+    Session {
+        id: "demo-q".into(),
+        source: Source::Desktop,
+        project: "storefront".into(),
+        title: "Move carts to a database".into(),
+        status: Status::Waiting,
+        detail: "Claude has a question".into(),
+        last_ms: now_ms(),
+        ask: Some(super::ask::summarize("AskUserQuestion", &input)),
+        waiting_since: now_ms() - 25_000,
+        live: Live { is_working: true, ..working() },
+        ..Session::default()
+    }
+}
+
 pub fn snapshot() -> Snapshot {
     Snapshot { sessions: sessions(), limits: limits(), limits_note: String::new(), sys: sys(), stats: Arc::new(stats()), version: 1 }
 }
@@ -201,6 +223,12 @@ pub fn from_file(path: &Path) -> Option<Snapshot> {
     match path.to_str() {
         Some("demo") => return Some(snapshot()),
         Some("idle") => return Some(idle_snapshot()),
+        Some("question") => {
+            let mut snap = snapshot();
+            snap.sessions.retain(|x| x.id != "demo-2");
+            snap.sessions.insert(0, question());
+            return Some(snap);
+        }
         _ => {}
     }
     let file: FixtureFile = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;

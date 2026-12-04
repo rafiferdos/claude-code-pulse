@@ -1,6 +1,7 @@
 //! Everything the card shows, gathered on a worker thread so drawing never
 //! waits on the disk or the network. The card takes the latest [`Snapshot`].
 
+pub mod ask;
 pub mod demo;
 pub mod desktop;
 pub mod hooks;
@@ -243,7 +244,15 @@ impl Worker {
                 if status == Status::Permission {
                     live.is_working = true;
                 }
-                Session { id: entry.session_id.clone(), pid: entry.pid, source: entry.source(), project, title, status, detail, live, last_ms: last }
+                // Only a source that says the session waits may attach what it waits for:
+                // an unanswered tool call alone may just be a slow one.
+                let (ask, waiting_since) = if status.needs_you() {
+                    let ask = hook.and_then(|e| e.ask.clone()).or_else(|| state.and_then(|s| s.pending_ask().cloned()));
+                    (ask, hook.map_or(last, |e| e.updated_ms))
+                } else {
+                    (None, 0)
+                };
+                Session { id: entry.session_id.clone(), pid: entry.pid, source: entry.source(), project, title, status, detail, live, last_ms: last, ask, waiting_since }
             })
             .collect();
         order(&mut sessions);
@@ -265,7 +274,7 @@ impl Worker {
 /// Snapshots that would draw the same (ignoring the always-moving system sample).
 fn same(a: &Snapshot, b: &Snapshot) -> bool {
     let key = |s: &Snapshot| {
-        let sessions: Vec<_> = s.sessions.iter().map(|x| (x.id.clone(), x.status, x.title.clone(), x.detail.clone(), x.live.updated_at, x.live.is_working, x.live.tools, x.live.steps.len())).collect();
+        let sessions: Vec<_> = s.sessions.iter().map(|x| (x.id.clone(), x.status, x.title.clone(), x.detail.clone(), x.live.updated_at, x.live.is_working, x.live.tools, x.live.steps.len(), x.ask.clone())).collect();
         (sessions, s.limits.clone(), s.limits_note.clone(), Arc::as_ptr(&s.stats))
     };
     key(a) == key(b) && a.sys.cpu_hist.len() == b.sys.cpu_hist.len() && a.sys.cpu == b.sys.cpu

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
+use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, IsIconic, KillTimer, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage, HMENU, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
@@ -25,6 +25,8 @@ use crate::data::{Feed, FeedSettings};
 
 pub const AGENT_MUTEX: &str = "Local\\ClaudePulse";
 const WM_TRAY: u32 = WM_APP + 1;
+/// The person clicked the tray balloon.
+const NIN_BALLOONUSERCLICK: u32 = 0x0405;
 const TIMER: usize = 1;
 
 mod ids {
@@ -109,6 +111,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             let event = (lparam.0 & 0xFFFF) as u32;
             if event == WM_LBUTTONUP {
                 AGENT.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(|a| a.toggle())));
+            } else if event == NIN_BALLOONUSERCLICK {
+                AGENT.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(|a| a.open_card())));
             } else if event == WM_RBUTTONUP {
                 AGENT.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(|a| a.menu())));
             }
@@ -146,6 +150,8 @@ struct Agent {
     idle_since: Option<Instant>,
     hotkey_errors: Vec<String>,
     tip: String,
+    /// Session id → reminders already given for its current request (0–2).
+    nudged: HashMap<String, u8>,
 }
 
 impl Agent {
@@ -162,6 +168,7 @@ impl Agent {
             idle_since: None,
             hotkey_errors: Vec::new(),
             tip: String::new(),
+            nudged: HashMap::new(),
             config,
         }
     }
@@ -177,6 +184,22 @@ impl Agent {
             if !Shell_NotifyIconW(action, &nid).as_bool() && action == NIM_ADD {
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
             }
+        }
+    }
+
+    /// A Windows notification from the tray, for when the card can't be seen.
+    fn balloon(&self, title: &str, body: &str) {
+        let mut nid = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, ..Default::default() };
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_WARNING;
+        let put = |dst: &mut [u16], s: &str| {
+            let v: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
+            dst[..v.len()].copy_from_slice(&v);
+        };
+        put(&mut nid.szInfoTitle, title);
+        put(&mut nid.szInfo, body);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 
@@ -274,6 +297,30 @@ impl Agent {
                     card::send(command::ATTENTION);
                 } else {
                     crate::win::launch(&["--card", "--attention"]);
+                }
+            }
+        }
+        // The card steps aside for fullscreen, so say it where Windows will.
+        if new_need && !quiet && card::smart::fullscreen_app(card::find_card().unwrap_or_default()) {
+            if let Some(s) = snap.sessions.iter().find(|s| s.needs_you()) {
+                let what = s.ask.as_ref().map_or(s.status.label().to_string(), |a| a.headline.clone());
+                self.balloon("Claude needs you", &format!("{} · {what}", s.project));
+            }
+        }
+        // Still waiting after 2 and 5 minutes: remind once at each.
+        self.nudged.retain(|id, _| snap.sessions.iter().any(|s| &s.id == id && s.needs_you()));
+        if self.config.smart.nudge && !quiet {
+            for s in snap.sessions.iter().filter(|s| s.needs_you() && s.waiting_since > 0) {
+                let waited = now_ms().saturating_sub(s.waiting_since);
+                let stage = if waited > 300_000 { 2 } else if waited > 120_000 { 1 } else { 0 };
+                let given = self.nudged.entry(s.id.clone()).or_insert(stage);
+                if stage > *given {
+                    *given = stage;
+                    if card_open {
+                        card::send(command::ATTENTION);
+                    } else {
+                        crate::win::launch(&["--card", "--attention"]);
+                    }
                 }
             }
         }

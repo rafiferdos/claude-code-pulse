@@ -155,11 +155,52 @@ pub struct Smart {
     pub snap: bool,
     /// Follow the session that needs you or just started working.
     pub follow: bool,
+    /// When to jump to a session that needs you.
+    pub jump: Jump,
+    /// A session that needs you shows what it asks for, large.
+    pub attention_view: bool,
+    /// Show the command, file or question (secrets masked), not just the tool.
+    pub show_details: bool,
+    /// Pop over again at 2 and 5 minutes while a request waits.
+    pub nudge: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Jump {
+    #[default]
+    Always,
+    /// Not while a page the person picked holds.
+    UnlessPicked,
+    Never,
+}
+
+impl Jump {
+    pub fn label(self) -> &'static str {
+        match self {
+            Jump::Always => "Always",
+            Jump::UnlessPicked => "Unless I picked a page",
+            Jump::Never => "Never",
+        }
+    }
 }
 
 impl Default for Smart {
     fn default() -> Self {
-        Self { dodge: true, fullscreen: FullscreenMode::Behind, pop_over: true, respect_quiet: true, see_through: true, auto_dim: true, snap: true, follow: true }
+        Self {
+            dodge: true,
+            fullscreen: FullscreenMode::Behind,
+            pop_over: true,
+            respect_quiet: true,
+            see_through: true,
+            auto_dim: true,
+            snap: true,
+            follow: true,
+            jump: Jump::Always,
+            attention_view: true,
+            show_details: true,
+            nudge: true,
+        }
     }
 }
 

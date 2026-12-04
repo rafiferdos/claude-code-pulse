@@ -43,12 +43,20 @@ pub struct View<'a> {
     pub layout: &'a TierLayout,
     pub mascot: Mascot,
     pub cheer: Option<f32>,
+    /// Show this session's request large when it needs the person.
+    pub attention: bool,
+    /// The attention page gives the request all the room.
+    pub expanded: bool,
+    /// Show commands and questions, not just the tool's name.
+    pub details: bool,
 }
 
 /// Something the person clicked that the window has to act on.
 pub enum Click {
     Focus(String),
     Page(String),
+    Snooze(String),
+    Expand,
 }
 
 fn source_icon(source: Source) -> LucideIcon {
@@ -84,6 +92,18 @@ pub fn page(d: &mut Draw, rect: Rect, v: &View, bottom_reserve: f32) -> (Option<
                 click = Some(Click::Focus(other.id.clone()));
             }
         }
+    }
+
+    if let Some(sess) = v.session.filter(|x| x.needs_you() && v.attention) {
+        use super::widgets::attention::{self, Act};
+        let act = attention::page(d, area, sess, s.title, v.tier == TierId::Compact, v.expanded, v.details);
+        let mine = match act {
+            Some(Act::Open) => Some(Click::Focus(sess.id.clone())),
+            Some(Act::Snooze) => Some(Click::Snooze(sess.id.clone())),
+            Some(Act::Expand) => Some(Click::Expand),
+            None => None,
+        };
+        return (None, mine.or(click));
     }
 
     let header = v.layout.header;

@@ -354,7 +354,19 @@ impl Settings {
         section(ui, "Get your attention", |ui| {
             changed |= row(ui, "Pop over when needed", "Brings the card above everything, even fullscreen apps, when a session needs you.", |ui| toggle(ui, &mut s.pop_over).changed());
             changed |= row(ui, "Respect Do Not Disturb", "No pop-overs while Windows' Do Not Disturb or a presentation is on.", |ui| toggle(ui, &mut s.respect_quiet).changed());
-            changed |= row(ui, "Follow the busiest session", "Switch pages to the session that needs you or just started. Picking a page yourself holds it for 10 minutes.", |ui| toggle(ui, &mut s.follow).changed());
+            changed |= row(ui, "Follow the busiest session", "Switch pages to the session that just started working. Picking a page yourself holds it for 10 minutes.", |ui| toggle(ui, &mut s.follow).changed());
+            changed |= row(ui, "Jump to a session that needs you", "Shows its request, then goes back to where you were once it's answered.", |ui| {
+                let mut ch = false;
+                ui.horizontal(|ui| {
+                    for j in [crate::config::Jump::Always, crate::config::Jump::UnlessPicked, crate::config::Jump::Never] {
+                        ch |= ui.selectable_value(&mut s.jump, j, j.label()).changed();
+                    }
+                });
+                ch
+            });
+            changed |= row(ui, "Show the request large", "A session that needs you fills the card with what it asks for and a button to answer it.", |ui| toggle(ui, &mut s.attention_view).changed());
+            changed |= row(ui, "Show commands and questions", "The command, file or question itself, with anything secret-looking masked. Off shows only the tool's name.", |ui| toggle(ui, &mut s.show_details).changed());
+            changed |= row(ui, "Remind me", "Pops over again after 2 and 5 minutes while a request is still waiting.", |ui| toggle(ui, &mut s.nudge).changed());
         });
         changed
     }

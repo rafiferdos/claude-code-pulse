@@ -1,6 +1,7 @@
 //! Drawing primitives shared by the card's sections. Shapes follow shadcn/ui's
 //! anatomy: card panels, badges, progress bars, ghost buttons and tooltips.
 
+pub mod attention;
 pub mod charts;
 pub mod chrome;
 pub mod idle;

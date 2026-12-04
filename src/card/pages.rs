@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use crate::config::Jump;
 use crate::data::model::Status;
 use crate::data::Snapshot;
 
@@ -33,11 +34,16 @@ pub struct Pager {
     /// -1 or +1 while sliding in from the left or right; 0 when settled.
     pub direction: f32,
     pub changed_at: Instant,
+    /// Where to go back to once the session we jumped to stops needing you.
+    return_to: Option<(String, Page)>,
+    snoozed: HashMap<String, Instant>,
 }
+
+const ROTATE: Duration = Duration::from_secs(6);
 
 impl Default for Pager {
     fn default() -> Self {
-        Self { current: Page::Idle, held_until: None, statuses: HashMap::new(), direction: 0.0, changed_at: Instant::now() }
+        Self { current: Page::Idle, held_until: None, statuses: HashMap::new(), direction: 0.0, changed_at: Instant::now(), return_to: None, snoozed: HashMap::new() }
     }
 }
 
@@ -81,15 +87,39 @@ impl Pager {
         self.held_until = None;
     }
 
+    /// Quiets one session's request for five minutes.
+    pub fn snooze(&mut self, id: &str) {
+        self.snoozed.insert(id.to_string(), Instant::now() + Duration::from_secs(300));
+    }
+
+    pub fn snoozed(&self, id: &str) -> bool {
+        self.snoozed.get(id).is_some_and(|t| *t > Instant::now())
+    }
+
+    /// With several sessions waiting for you, takes turns showing them.
+    pub fn rotate(&mut self, snap: &Snapshot) {
+        let Page::Session(id) = &self.current else { return };
+        let waiting: Vec<&str> = snap.sessions.iter().filter(|s| s.needs_you() && !self.snoozed(&s.id)).map(|s| s.id.as_str()).collect();
+        if self.held() || waiting.len() < 2 || self.changed_at.elapsed() < ROTATE {
+            return;
+        }
+        let Some(i) = waiting.iter().position(|w| w == id) else { return };
+        let next = Page::Session(waiting[(i + 1) % waiting.len()].to_string());
+        self.go(next, 1.0);
+    }
+
     /// Keeps the page valid and, when following, moves to what matters.
-    pub fn update(&mut self, snap: &Snapshot, follow: bool) {
+    pub fn update(&mut self, snap: &Snapshot, follow: bool, jump_mode: Jump) {
         let list = pages(snap);
         let mut jump: Option<String> = None;
+        let mut urgent = false;
+        self.snoozed.retain(|_, t| *t > Instant::now());
         for s in &snap.sessions {
             let before = self.statuses.get(&s.id).copied();
             let became = |want: fn(Status) -> bool| want(s.status) && before.is_none_or(|b| !want(b));
-            if became(Status::needs_you) {
+            if became(Status::needs_you) && !self.snoozed(&s.id) && jump_mode != Jump::Never {
                 jump = Some(s.id.clone());
+                urgent = true;
                 break;
             }
             if jump.is_none() && before.is_some() && became(|st| st == Status::Working) {
@@ -97,12 +127,33 @@ impl Pager {
             }
         }
         self.statuses = snap.sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
+        // The request we jumped for is answered: go back to where we were.
+        if let Some((id, back)) = self.return_to.clone() {
+            let still = snap.sessions.iter().any(|s| s.id == id && s.needs_you());
+            if !still {
+                self.return_to = None;
+                if self.current == Page::Session(id) && jump.is_none() && list.contains(&back) {
+                    let (from, to) = (self.index(&list) as i32, list.iter().position(|p| *p == back).unwrap_or(0) as i32);
+                    self.go(back, (to - from).signum() as f32);
+                    return;
+                }
+            }
+        }
         let valid = list.contains(&self.current);
         if !valid {
             self.held_until = None;
         }
         let from = self.index(&list) as i32;
         let pick = |id: &str| Page::Session(id.to_string());
+        if urgent && (jump_mode == Jump::Always || !self.held()) {
+            let id = jump.clone().unwrap_or_default();
+            if self.return_to.is_none() && valid && self.current != pick(&id) {
+                self.return_to = Some((id.clone(), self.current.clone()));
+            }
+            let to = list.iter().position(|p| *p == pick(&id)).unwrap_or(0) as i32;
+            self.go(pick(&id), (to - from).signum() as f32);
+            return;
+        }
         let target = if follow && !self.held() {
             match jump {
                 Some(id) => Some(pick(&id)),
@@ -150,20 +201,20 @@ mod tests {
     fn follows_until_the_person_picks() {
         let mut p = Pager::default();
         let s1 = snap(&[("a", Status::Working), ("b", Status::Idle)]);
-        p.update(&s1, true);
+        p.update(&s1, true, Jump::UnlessPicked);
         assert_eq!(p.current, Page::Session("a".into()), "starts on the most urgent session");
         let s2 = snap(&[("a", Status::Working), ("b", Status::Permission)]);
-        p.update(&s2, true);
+        p.update(&s2, true, Jump::UnlessPicked);
         assert_eq!(p.current, Page::Session("b".into()), "jumps to the one that needs you");
         let list = pages(&s2);
         p.step(&list, 1);
         let after_step = p.current.clone();
         let s3 = snap(&[("a", Status::Permission), ("b", Status::Permission)]);
-        p.update(&s3, true);
+        p.update(&s3, true, Jump::UnlessPicked);
         assert_eq!(p.current, after_step, "a manual pick holds");
         p.release();
         let s4 = snap(&[("a", Status::Working), ("b", Status::Working), ("c", Status::Waiting)]);
-        p.update(&s4, true);
+        p.update(&s4, true, Jump::UnlessPicked);
         assert_eq!(p.current, Page::Session("c".into()));
     }
 
@@ -172,11 +223,29 @@ mod tests {
         let mut p = Pager::default();
         let s = snap(&[("a", Status::Working), ("b", Status::Idle)]);
         let list = pages(&s);
-        p.update(&s, false);
+        p.update(&s, false, Jump::Always);
         p.step(&list, -1);
         p.step(&list, -1);
         assert_eq!(p.current, list[(list.len() + p.index(&list)) % list.len()]);
-        p.update(&snap(&[]), false);
+        p.update(&snap(&[]), false, Jump::Always);
         assert_eq!(p.current, Page::Idle);
+    }
+
+    #[test]
+    fn always_jumps_then_returns_and_snooze_quiets() {
+        let mut p = Pager::default();
+        let s1 = snap(&[("a", Status::Working), ("b", Status::Idle)]);
+        p.update(&s1, true, Jump::Always);
+        p.pick(&pages(&s1), Page::Overview);
+        let s2 = snap(&[("a", Status::Working), ("b", Status::Permission)]);
+        p.update(&s2, true, Jump::Always);
+        assert_eq!(p.current, Page::Session("b".into()), "jumps even over a manual pick");
+        p.update(&s1, true, Jump::Always);
+        assert_eq!(p.current, Page::Overview, "goes back once answered");
+        p.snooze("b");
+        p.update(&s2, true, Jump::Always);
+        assert_eq!(p.current, Page::Overview, "a snoozed session doesn't pull the card");
+        p.update(&snap(&[("a", Status::Waiting), ("b", Status::Idle)]), true, Jump::Never);
+        assert_eq!(p.current, Page::Overview, "never means never");
     }
 }

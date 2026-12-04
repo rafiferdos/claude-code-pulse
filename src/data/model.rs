@@ -259,6 +259,10 @@ pub struct Session {
     pub live: Live,
     /// Last sign of life, ms since the epoch.
     pub last_ms: u64,
+    /// What it asks for, when it waits for the person.
+    pub ask: Option<super::ask::Ask>,
+    /// When it started waiting for the person, ms since the epoch.
+    pub waiting_since: u64,
 }
 
 impl Session {
@@ -310,6 +314,7 @@ pub fn tidy(s: &str) -> String {
         .map(|word| {
             let core = word.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | ',' | ';'));
             let is_path = !core.contains("://")
+                && core.chars().any(char::is_alphanumeric)
                 && (core.contains('\\') || (core.contains('/') && (core.contains(':') || core.starts_with(['/', '~', '.']))));
             if !is_path {
                 return word.to_string();

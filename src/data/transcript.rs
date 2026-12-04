@@ -112,6 +112,8 @@ pub struct State {
     agents: Vec<Agent>,
     agent_ids: HashMap<String, usize>,
     task_ids: Vec<usize>,
+    /// The newest tool call still waiting for its result, as a safe summary.
+    pending_ask: Option<(String, super::ask::Ask)>,
 }
 
 impl State {
@@ -126,6 +128,7 @@ impl State {
         self.tokens = 0;
         self.log.clear();
         self.pending.clear();
+        self.pending_ask = None;
         self.counts.clear();
         self.files.clear();
         self.edits.clear();
@@ -146,6 +149,7 @@ impl State {
             }
         }
         self.pending.clear();
+        self.pending_ask = None;
         for agent in &mut self.agents {
             if agent.is_live {
                 agent.is_live = false;
@@ -255,6 +259,7 @@ impl State {
 
     fn start_tool(&mut self, name: &str, id: String, input: &Value, at: u64) {
         self.open_turn = true;
+        self.pending_ask = Some((id.clone(), super::ask::summarize(name, input)));
         self.plan_update(name, input);
         let (cat, verb, target) = describe(name, input);
         if cat == "plan" {
@@ -286,6 +291,9 @@ impl State {
     }
 
     fn finish_tool(&mut self, id: &str, at: u64, is_error: bool, result: Option<&Value>) {
+        if self.pending_ask.as_ref().is_some_and(|(p, _)| p == id) {
+            self.pending_ask = None;
+        }
         if let Some(&index) = self.agent_ids.get(id) {
             if let Some(agent) = self.agents.get_mut(index) {
                 agent.is_live = false;
@@ -371,6 +379,12 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    /// What the newest unanswered tool call wants. Only meaningful when
+    /// another source already says the session waits for the person.
+    pub fn pending_ask(&self) -> Option<&super::ask::Ask> {
+        self.pending_ask.as_ref().map(|(_, a)| a)
     }
 
     pub fn context_window(&self) -> u64 {

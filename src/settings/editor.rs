@@ -132,7 +132,7 @@ impl Editor {
             let p = ui.painter_at(rect.expand(2.0));
             p.rect_filled(rect, CornerRadius::same(8), t.surface);
             p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, if dark { Color32::from_rgb(0x44, 0x40, 0x3C) } else { Color32::from_rgb(0xD6, 0xD3, 0xD1) }), egui::StrokeKind::Outside);
-            let view = View { snap, session, tier, layout: &layout, mascot: config.motion.mascot, cheer: None };
+            let view = View { snap, session, tier, layout: &layout, mascot: config.motion.mascot, cheer: None, attention: config.smart.attention_view, expanded: false, details: config.smart.show_details };
             let mut d = Draw { ui, p: ui.painter_at(rect), t, m: motion, accent, preview: true };
             render::page(&mut d, rect, &view, 0.0);
             d.m.sweep();

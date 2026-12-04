@@ -217,6 +217,8 @@ pub struct CardApp {
     was_attention: bool,
     done_before: HashMap<String, bool>,
     cheer: Option<(String, f32)>,
+    /// The attention page gives the request all the room.
+    expanded: bool,
     hover_since: Option<Instant>,
     last_activity: Instant,
 }
@@ -226,7 +228,7 @@ impl CardApp {
         let repaint_ctx = ctx.clone();
         let feed = Feed::start(FeedSettings { usage_polling: config.data.usage_polling, stats: true }, move || repaint_ctx.request_repaint());
         let mut pager = Pager::default();
-        pager.update(&feed.snap, config.smart.follow);
+        pager.update(&feed.snap, config.smart.follow, config.smart.jump);
         ctx.set_zoom_factor(config.card.scale);
         hit::SNAP.store(config.smart.snap, Ordering::Relaxed);
         let mut app = Self {
@@ -255,6 +257,7 @@ impl CardApp {
             was_attention: false,
             done_before: HashMap::new(),
             cheer: None,
+            expanded: false,
             hover_since: None,
             last_activity: Instant::now(),
             config,
@@ -566,8 +569,9 @@ impl eframe::App for CardApp {
         }
         let changed = self.feed.poll();
         if changed {
-            self.pager.update(&self.feed.snap.clone(), self.config.smart.follow);
+            self.pager.update(&self.feed.snap.clone(), self.config.smart.follow, self.config.smart.jump);
         }
+        self.pager.rotate(&self.feed.snap);
         hit::MENU.lock().map(|mut m| *m = self.menu_items()).ok();
         for cmd in hit::take() {
             self.last_activity = Instant::now();
@@ -670,7 +674,8 @@ impl eframe::App for CardApp {
                     Page::Session(id) => snap.sessions.iter().find(|s| &s.id == id),
                     _ => None,
                 };
-                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer };
+                let attention = self.config.smart.attention_view && session.is_some_and(|x| !self.pager.snoozed(&x.id));
+                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer, attention, expanded: self.expanded, details: self.config.smart.show_details };
                 render::page(&mut d, page_rect, &view, bottom_reserve)
             }
         };
@@ -744,6 +749,11 @@ impl eframe::App for CardApp {
                 self.open_session(&id);
             }
             Some(Click::Page(id)) => self.pager.pick(&list, Page::Session(id)),
+            Some(Click::Snooze(id)) => {
+                self.pager.snooze(&id);
+                self.expanded = false;
+            }
+            Some(Click::Expand) => self.expanded = !self.expanded,
             None => {}
         }
         if let Some(action) = action {

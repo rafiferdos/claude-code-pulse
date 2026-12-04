@@ -20,6 +20,8 @@ pub struct Event {
     pub status: Status,
     pub detail: String,
     pub updated_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<super::ask::Ask>,
 }
 
 fn events_dir() -> PathBuf {
@@ -60,7 +62,7 @@ pub fn states() -> HashMap<String, Event> {
         };
         let id = v["session_id"].as_str().unwrap_or("").to_string();
         if !id.is_empty() {
-            put(id, Event { status, detail: tidy(v["detail"].as_str().unwrap_or("")), updated_ms: v["updated_ms"].as_u64().unwrap_or(0) });
+            put(id, Event { status, detail: tidy(v["detail"].as_str().unwrap_or("")), updated_ms: v["updated_ms"].as_u64().unwrap_or(0), ask: None });
         }
     }
     out
@@ -89,7 +91,8 @@ pub fn interpret(event: &Value) -> Option<Event> {
         "StopFailure" => (Status::Error, message),
         _ => return None,
     };
-    Some(Event { status, detail, updated_ms: now_ms() })
+    let ask = (name == "PermissionRequest").then(|| super::ask::summarize(tool, &event["tool_input"]));
+    Some(Event { status, detail, updated_ms: now_ms(), ask })
 }
 
 /// `claude-pulse.exe --hook`: Claude Code pipes one event as JSON on stdin.
