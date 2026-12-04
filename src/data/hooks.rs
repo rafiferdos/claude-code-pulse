@@ -116,7 +116,7 @@ pub fn run_hook() {
 // Installing the hook
 // ---------------------------------------------------------------------------
 
-const EVENTS: [&str; 7] = ["UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SessionEnd"];
+const EVENTS: [&str; 6] = ["UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
 
 pub fn settings_path() -> PathBuf {
     crate::paths::claude_home().join("settings.json")

@@ -48,12 +48,12 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
   - it pops over everything for a few seconds when a session needs you, unless Do Not Disturb is on;
   - holding **Ctrl** over it makes it see-through and click-through;
   - it dims when idle and snaps to screen edges while you drag it.
+- **Optional instant alerts for terminal sessions.** Settings › Data sources can add a small hook to Claude Code's settings, after saving a backup. It reports permission prompts the moment they happen, and the same button takes it out again.
 - **Settings window and visual layout editor.** Open it from the tray, or from the card's right-click menu. For each size (Compact, Small, Medium and Large), pick the header parts, rows, columns and components it shows. A live preview shows the result, and the card updates as you edit. Hide the progress style and that row disappears. Presets give a quick start: Default, Minimal, Focus, Info only and Dashboard.
 - **Light, dark or system theme.** You can also set an accent colour, opacity, size and how much animation you want.
 
 ### Coming next
 
-- **Opt-in hooks** for instant permission alerts from terminal sessions.
 - **A signed release download.**
 
 | Small | Idle dashboard (light) |
