@@ -6,11 +6,10 @@ use lucide_icons::Icon as LucideIcon;
 
 use super::charts::spark;
 use super::numbers::{count, ring};
-use super::{badge, check, icon, label, row_hover, runs, spinner, text, text_width, tile, Draw};
+use super::{badge, check, icon, label, runs, spinner, text, text_width, tile, Draw};
 use crate::card::anim::{ease_out_back, ease_out_cubic};
-use crate::data::model::{duration, now_ms, span, tokens, Live, Session};
-use crate::card::theme::{font, kind, meter, DONE, PLAN, WARN};
-use crate::data::model::Status as TaskStatus;
+use crate::data::model::{duration, now_ms, span, tokens, Live};
+use crate::card::theme::{font, kind, meter, PLAN};
 
 /// One line of quick facts; items that do not fit are left out.
 pub fn stats(d: &mut Draw, rect: Rect, live: &Live) {

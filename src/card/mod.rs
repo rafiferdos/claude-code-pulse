@@ -2,7 +2,7 @@
 //! (terminal, editor or desktop app) and, when none runs, your usage and
 //! history. Its own process (`--card`); the agent starts and stops it.
 
-mod anim;
+pub mod anim;
 pub mod hit;
 pub mod pages;
 pub mod render;
@@ -436,7 +436,7 @@ impl CardApp {
             return;
         }
         self.last_save_check = Instant::now();
-        let Some(hwnd) = self.hwnd else { return };
+        if self.hwnd.is_none() { return; }
         if self.dirty_since.is_some_and(|t| t.elapsed() > Duration::from_millis(900)) {
             self.dirty_since = None;
             self.save_card_fields();

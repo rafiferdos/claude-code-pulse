@@ -39,11 +39,11 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
   | `Win+Alt+Space` | Peek: bring the card over everything for 5 seconds |
 
 - **Window modes.** The card can stay always on top or behave as a normal window. Use the toolbar, the tray menu or the hotkey.
-- **Light, dark or system theme,** and animations can be turned off.
+- **Settings window and visual layout editor.** Open it from the tray, or from the card's right-click menu. For each size (Compact, Small, Medium and Large), pick the header parts, rows, columns and components it shows. A live preview shows the result, and the card updates as you edit. Hide the progress style and that row disappears. Presets give a quick start: Default, Minimal, Focus, Info only and Dashboard.
+- **Light, dark or system theme.** You can also set an accent colour, opacity, size and how much animation you want.
 
 ### Coming next
 
-- **A Settings window with a visual layout editor.** You'll pick exactly which components each size shows. Until then, settings live in `%APPDATA%\ClaudePulse\config.json`, and the card picks up changes as soon as you save.
 - **Desktop-widget mode,** where the card sits under all windows.
 - **Smart behaviour.** These are built but still being tested:
   - moving out of the way of your text cursor;
@@ -59,7 +59,7 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
 
 ## Install
 
-Release downloads are coming soon. For now, build from source (see below) and run `claude-pulse.exe`. A tray icon appears, and the card shows up when a working session goes into the background. Pulse starts with Windows by default; to stop that, set `"start_with_windows": false` under `launch` in the config file. It needs Windows 10 or 11 (x64).
+Release downloads are coming soon. For now, build from source (see below) and run `claude-pulse.exe`. A tray icon appears, and the card shows up when a working session goes into the background. Pulse starts with Windows by default; turn that off in Settings › General. It needs Windows 10 or 11 (x64).
 
 ## How it works
 
