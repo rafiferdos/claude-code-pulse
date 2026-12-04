@@ -65,6 +65,36 @@ pub fn dodge_target(home: [i32; 4], work: RECT, obstacles: &[RECT]) -> Option<[i
         .min_by_key(|[x, y]| (x - hx).pow(2) + (y - hy).pow(2))
 }
 
+fn overlap(a: [i32; 4], b: &RECT) -> i64 {
+    let w = (a[0] + a[2]).min(b.right) - a[0].max(b.left);
+    let h = (a[1] + a[3]).min(b.bottom) - a[1].max(b.top);
+    if w > 0 && h > 0 { w as i64 * h as i64 } else { 0 }
+}
+
+/// A clear spot near home when windows cover more than 15% of the card and
+/// none is maximized (then nothing is free, and the card stays home).
+pub fn free_spot(home: [i32; 4], work: RECT, windows: &[(RECT, bool)]) -> Option<[i32; 2]> {
+    let on: Vec<&(RECT, bool)> = windows.iter().filter(|(r, _)| r.left < work.right && work.left < r.right && r.top < work.bottom && work.top < r.bottom).collect();
+    if on.iter().any(|(_, maximized)| *maximized) {
+        return None;
+    }
+    let card = (home[2] as i64 * home[3] as i64).max(1);
+    let covered = on.iter().map(|(r, _)| overlap(home, r)).max().unwrap_or(0);
+    if covered * 100 <= card * 15 {
+        return None;
+    }
+    let rects: Vec<RECT> = on.iter().map(|(r, _)| *r).collect();
+    dodge_target(home, work, &rects)
+}
+
+/// How opaque a card left alone for `untouched` is (1 = as set): stays put
+/// for `after`, then eases to `floor` over 20 s.
+pub fn rest_factor(untouched: Duration, after: f32, floor: f32) -> f32 {
+    let t = ((untouched.as_secs_f32() - after) / 20.0).clamp(0.0, 1.0);
+    let ease = t * t * (3.0 - 2.0 * t);
+    1.0 - (1.0 - floor.clamp(0.4, 1.0)) * ease
+}
+
 /// A window that covers its whole monitor, other than the desktop and the card.
 pub fn covers_monitor(win: RECT, monitor: RECT) -> bool {
     win.left <= monitor.left && win.top <= monitor.top && win.right >= monitor.right && win.bottom >= monitor.bottom
@@ -172,6 +202,8 @@ pub struct Smart {
     pub raise_until: Option<Instant>,
     clear_since: Option<Instant>,
     dodged: Option<[i32; 2]>,
+    /// Free spot found from the window list, and when it was looked for.
+    space: Option<(Instant, Option<[i32; 2]>)>,
     applied: Option<Wanted>,
     layered: bool,
 }
@@ -181,12 +213,17 @@ pub struct Inputs<'a> {
     pub home: Option<[i32; 4]>,
     pub hovered: bool,
     pub idle_for: Duration,
+    /// Since the pointer was last over the card.
+    pub untouched: Duration,
+    /// A session needs the person.
+    pub urgent: bool,
+    pub editing: bool,
     pub dragging: bool,
 }
 
 impl Smart {
     pub fn new() -> Self {
-        Self { focus: Focus::start(), peek_until: None, raise_until: None, clear_since: None, dodged: None, applied: None, layered: false }
+        Self { focus: Focus::start(), peek_until: None, raise_until: None, clear_since: None, dodged: None, space: None, applied: None, layered: false }
     }
 
     /// The person moved the card: wherever it is now is clear by definition.
@@ -234,8 +271,9 @@ impl Smart {
             layer = Layer::Top;
             alpha = 255;
         }
-        if c.smart.auto_dim && !i.hovered && !raised && i.idle_for > Duration::from_secs(120) {
-            alpha = (alpha as f32 * 0.6) as u8;
+        // Left alone, the card fades (never below 40%); hover brings it back.
+        if c.smart.auto_dim && !i.hovered && !raised && !peeking && !i.urgent && !i.editing {
+            alpha = (alpha as f32 * rest_factor(i.untouched, c.smart.rest_after, c.smart.rest_opacity)) as u8;
         }
         let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
         if c.smart.see_through && i.hovered && ctrl {
@@ -246,11 +284,12 @@ impl Smart {
         // Dodge: the caret, a small focused control, or a drag passing under the card.
         self.focus.want(c.smart.dodge);
         let mut dodge_to = None;
-        if let (true, Some(home), false) = (c.smart.dodge, i.home, i.dragging || i.hovered && !ctrl) {
+        let moving_allowed = c.smart.dodge || c.smart.find_space;
+        if let (true, Some(home), false) = (moving_allowed, i.home, i.dragging || i.editing || i.hovered && !ctrl) {
             let work = crate::win::work_at([home[0] + home[2] / 2, home[1] + home[3] / 2]);
             let work_area = ((work.right - work.left) * (work.bottom - work.top)).max(1) as i64;
             let mut obstacles: Vec<RECT> = Vec::new();
-            if crate::win::foreground() != Some(hwnd) {
+            if c.smart.dodge && crate::win::foreground() != Some(hwnd) {
                 obstacles.extend(caret());
                 if let Some(f) = self.focus.rect() {
                     let area = ((f.right - f.left) as i64) * ((f.bottom - f.top) as i64);
@@ -266,7 +305,15 @@ impl Smart {
                     }
                 }
             }
-            let target = dodge_target(home, work, &obstacles);
+            // Free space: looked for every 2 s, as windows move slowly.
+            if c.smart.find_space {
+                if self.space.is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(2)) {
+                    self.space = Some((now, free_spot(home, work, &crate::win::app_windows(hwnd))));
+                }
+            } else {
+                self.space = None;
+            }
+            let target = dodge_target(home, work, &obstacles).or(self.space.and_then(|s| s.1));
             match (target, self.dodged) {
                 (Some(t), _) => {
                     self.dodged = Some(t);
@@ -286,7 +333,7 @@ impl Smart {
                 (None, None) => {}
             }
             dodge_to = self.dodged;
-        } else if !c.smart.dodge {
+        } else if !moving_allowed {
             self.dodged = None;
         } else {
             dodge_to = self.dodged;
@@ -335,6 +382,41 @@ impl Smart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_spot_moves_only_when_covered_and_nothing_is_maximized() {
+        let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let home = [1500, 700, 400, 300];
+        let r = |l, t, rr, b| RECT { left: l, top: t, right: rr, bottom: b };
+        // A window over the left half: home is clear.
+        assert_eq!(free_spot(home, work, &[(r(0, 0, 960, 1040), false)]), None);
+        // Barely touching (under 15%): stay.
+        assert_eq!(free_spot(home, work, &[(r(0, 0, 1530, 1040), false)]), None);
+        // Covering the right side: go to a clear spot, nowhere touching the window.
+        let w = r(1200, 400, 1920, 1040);
+        let [x, y] = free_spot(home, work, &[(w, false)]).expect("moves");
+        assert!(!intersects([x, y, 400, 300], &w) && x >= 0 && y >= 0 && x + 400 <= 1920 && y + 300 <= 1040);
+        // Anything maximized: stay home.
+        assert_eq!(free_spot(home, work, &[(w, false), (r(0, 0, 1920, 1040), true)]), None);
+    }
+
+    #[test]
+    /// Counts this desktop's app windows (no titles): `cargo test -- --ignored counts_windows --nocapture`.
+    #[test]
+    #[ignore]
+    fn counts_windows() {
+        let w = crate::win::app_windows(HWND::default());
+        println!("app windows: {}, maximized: {}", w.len(), w.iter().filter(|x| x.1).count());
+    }
+
+    #[test]
+    fn rest_fade_waits_then_eases_to_the_floor() {
+        assert_eq!(rest_factor(Duration::from_secs(5), 8.0, 0.4), 1.0);
+        let mid = rest_factor(Duration::from_secs(18), 8.0, 0.4);
+        assert!(mid < 1.0 && mid > 0.4);
+        assert!((rest_factor(Duration::from_secs(60), 8.0, 0.4) - 0.4).abs() < 1e-5);
+        assert!((rest_factor(Duration::from_secs(60), 8.0, 0.1) - 0.4).abs() < 1e-5, "never below 40%");
+    }
 
     const WORK: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
 

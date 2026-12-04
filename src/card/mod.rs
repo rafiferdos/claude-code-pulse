@@ -229,6 +229,7 @@ pub struct CardApp {
     editor: edit::Editor,
     hover_since: Option<Instant>,
     last_activity: Instant,
+    last_touch: Instant,
 }
 
 impl CardApp {
@@ -269,6 +270,7 @@ impl CardApp {
             editor: edit::Editor::default(),
             hover_since: None,
             last_activity: Instant::now(),
+            last_touch: Instant::now(),
             config,
         };
         if reason == Reason::Attention {
@@ -704,6 +706,7 @@ impl eframe::App for CardApp {
         if hovered {
             self.hover_since.get_or_insert(Instant::now());
             self.last_activity = Instant::now();
+            self.last_touch = Instant::now();
         } else {
             self.hover_since = None;
         }
@@ -717,7 +720,16 @@ impl eframe::App for CardApp {
         if self.last_smart.elapsed() > Duration::from_millis(100) && self.frames > 3 {
             self.last_smart = Instant::now();
             if let Some(hwnd) = self.hwnd {
-                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, idle_for: self.last_activity.elapsed(), dragging };
+                // A monitor went away: come back to one.
+                if let Some([x, y, w, h]) = self.home {
+                    let r = RECT { left: x, top: y, right: x + w, bottom: y + h };
+                    if unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }.is_invalid() {
+                        self.home = Some(initial_rect(hwnd, None));
+                        self.smart.forget_dodge();
+                    }
+                }
+                let urgent = self.snapshot().attention().is_some();
+                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, idle_for: self.last_activity.elapsed(), untouched: self.last_touch.elapsed(), urgent, editing: self.editor.on, dragging };
                 let w = self.smart.decide(hwnd, &inputs);
                 self.smart.apply(hwnd, w);
                 if dragging {

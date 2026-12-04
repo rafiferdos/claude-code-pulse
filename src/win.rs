@@ -312,6 +312,45 @@ pub fn work_at(point: [i32; 2]) -> RECT {
     monitor_info(unsafe { MonitorFromPoint(POINT { x: point[0], y: point[1] }, MONITOR_DEFAULTTONEAREST) }).rcWork
 }
 
+/// Visible app windows (not minimized, cloaked, tool or shell windows),
+/// each with whether it is maximized.
+pub fn app_windows(exclude: HWND) -> Vec<(RECT, bool)> {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, IsZoomed, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        BOOL(1)
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    all.into_iter()
+        .filter(|&h| h != exclude)
+        .filter_map(|h| unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindowTextLengthW(h) == 0 {
+                return None;
+            }
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+                return None;
+            }
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4).is_ok() && cloaked != 0 {
+                return None;
+            }
+            if matches!(class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                return None;
+            }
+            let mut r = RECT::default();
+            if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32).is_err() {
+                GetWindowRect(h, &mut r).ok()?;
+            }
+            (r.right > r.left && r.bottom > r.top).then(|| (r, IsZoomed(h).as_bool()))
+        })
+        .collect()
+}
+
 pub fn foreground() -> Option<HWND> {
     let h = unsafe { GetForegroundWindow() };
     (!h.is_invalid()).then_some(h)

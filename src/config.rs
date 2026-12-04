@@ -189,6 +189,12 @@ pub struct Smart {
     pub see_through: bool,
     /// Dim after two idle minutes.
     pub auto_dim: bool,
+    /// Faintest the card fades to when left alone (0.4..1).
+    pub rest_opacity: f32,
+    /// Seconds untouched before fading starts.
+    pub rest_after: f32,
+    /// Moves to free space when windows cover it (nothing maximized).
+    pub find_space: bool,
     /// Snap to screen edges while dragging.
     pub snap: bool,
     /// Follow the session that needs you or just started working.
@@ -232,6 +238,9 @@ impl Default for Smart {
             respect_quiet: true,
             see_through: true,
             auto_dim: true,
+            rest_opacity: 0.4,
+            rest_after: 8.0,
+            find_space: true,
             snap: true,
             follow: true,
             jump: Jump::Always,
@@ -480,6 +489,8 @@ pub const VERSION: u32 = 2;
 /// Brings a config written by an older Pulse up to date.
 pub fn migrate(config: &mut Config) {
     if config.version < 2 {
+        // 0.2 fades the card when left alone (asked for); 0.1 only dimmed after two idle minutes.
+        config.smart.auto_dim = true;
         if !config.card.accent.is_empty() {
             config.card.accent_source = AccentSource::Custom;
         }

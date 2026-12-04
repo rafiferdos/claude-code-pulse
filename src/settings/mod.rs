@@ -493,7 +493,12 @@ impl Settings {
                 ch
             });
             changed |= row(ui, "See-through with Ctrl", "Hold Ctrl over the card to see and click what's behind it.", |ui| toggle(ui, &mut s.see_through).changed());
-            changed |= row(ui, "Dim when idle", "Fades to 60% after two quiet minutes.", |ui| toggle(ui, &mut s.auto_dim).changed());
+            changed |= row(ui, "Fade when left alone", "When the pointer hasn't been over the card for a while. Hover brings it back.", |ui| toggle(ui, &mut s.auto_dim).changed());
+            if s.auto_dim {
+                changed |= row(ui, "Faintest", "", |ui| ui.add(egui::Slider::new(&mut s.rest_opacity, 0.4..=1.0).custom_formatter(|v, _| format!("{:.0}% visible", v * 100.0))).changed());
+                changed |= row(ui, "Start fading after", "", |ui| ui.add(egui::Slider::new(&mut s.rest_after, 2.0..=120.0).logarithmic(true).suffix(" s")).changed());
+            }
+            changed |= row(ui, "Find free space", "When windows cover the card and none is maximized, it moves to a clear spot nearby, and back home when that's clear.", |ui| toggle(ui, &mut s.find_space).changed());
             changed |= row(ui, "Snap to screen edges", "While you drag the card.", |ui| toggle(ui, &mut s.snap).changed());
         });
         section(ui, "Get your attention", |ui| {
