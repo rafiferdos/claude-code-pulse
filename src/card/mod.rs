@@ -615,8 +615,7 @@ impl eframe::App for CardApp {
         if self.last_smart.elapsed() > Duration::from_millis(100) && self.frames > 3 {
             self.last_smart = Instant::now();
             if let Some(hwnd) = self.hwnd {
-                let needs = self.snapshot().attention().is_some();
-                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, needs_you: needs, idle_for: self.last_activity.elapsed(), dragging };
+                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, idle_for: self.last_activity.elapsed(), dragging };
                 let w = self.smart.decide(hwnd, &inputs);
                 self.smart.apply(hwnd, w);
                 if dragging {

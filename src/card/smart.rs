@@ -97,6 +97,11 @@ pub fn fullscreen_app(card: HWND) -> bool {
     same_monitor && (covers_monitor(r, monitor) || state == QUNS_BUSY.0 && covers_monitor(r, monitor))
 }
 
+/// The desktop (wallpaper and icons) is the foreground window.
+fn desktop_in_front() -> bool {
+    crate::win::foreground().is_some_and(|h| matches!(crate::win::class_name(h).as_str(), "Progman" | "WorkerW"))
+}
+
 /// Do Not Disturb, a presentation or a fullscreen game.
 pub fn quiet_time() -> bool {
     let s = notification_state();
@@ -175,7 +180,6 @@ pub struct Inputs<'a> {
     pub config: &'a Config,
     pub home: Option<[i32; 4]>,
     pub hovered: bool,
-    pub needs_you: bool,
     pub idle_for: Duration,
     pub dragging: bool,
 }
@@ -206,10 +210,13 @@ impl Smart {
         let c = i.config;
         let now = Instant::now();
         let peeking = self.peek_until.is_some_and(|t| t > now);
-        let raised = self.raise_until.is_some_and(|t| t > now) || (i.needs_you && self.raise_until.is_some());
+        let raised = self.raise_until.is_some_and(|t| t > now);
         let mut layer = match c.card.window_mode {
             WindowMode::OnTop => Layer::Top,
             WindowMode::Normal => Layer::Normal,
+            // Show Desktop (Win+D) covers bottom windows: while the desktop
+            // itself is in front, the widget sits above it.
+            WindowMode::Desktop if desktop_in_front() => Layer::Top,
             WindowMode::Desktop => Layer::Bottom,
         };
         let mut alpha = (c.card.opacity.clamp(0.3, 1.0) * 255.0) as u8;

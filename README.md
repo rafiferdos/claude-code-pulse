@@ -38,18 +38,21 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
   | `Win+Alt+O` | Cycle the window mode |
   | `Win+Alt+Space` | Peek: bring the card over everything for 5 seconds |
 
-- **Window modes.** The card can stay always on top or behave as a normal window. Use the toolbar, the tray menu or the hotkey.
+- **Window modes.** Use the toolbar, the tray menu or the hotkey to switch between:
+  - **always on top**;
+  - **a normal window** that other windows can cover;
+  - **a desktop widget** under all windows, which stays visible when you press Win+D to show the desktop.
+- **Smart behaviour.** Each of these can be switched off in Settings:
+  - it moves out of the way when your text cursor goes under it, and comes back afterwards;
+  - it steps behind fullscreen games, videos and presentations;
+  - it pops over everything for a few seconds when a session needs you, unless Do Not Disturb is on;
+  - holding **Ctrl** over it makes it see-through and click-through;
+  - it dims when idle and snaps to screen edges while you drag it.
 - **Settings window and visual layout editor.** Open it from the tray, or from the card's right-click menu. For each size (Compact, Small, Medium and Large), pick the header parts, rows, columns and components it shows. A live preview shows the result, and the card updates as you edit. Hide the progress style and that row disappears. Presets give a quick start: Default, Minimal, Focus, Info only and Dashboard.
 - **Light, dark or system theme.** You can also set an accent colour, opacity, size and how much animation you want.
 
 ### Coming next
 
-- **Desktop-widget mode,** where the card sits under all windows.
-- **Smart behaviour.** These are built but still being tested:
-  - moving out of the way of your text cursor;
-  - stepping aside for fullscreen apps;
-  - popping over when a session needs you;
-  - Ctrl + hover to see and click through the card.
 - **Opt-in hooks** for instant permission alerts from terminal sessions.
 - **A signed release download.**
 
