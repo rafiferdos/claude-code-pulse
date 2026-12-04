@@ -51,7 +51,7 @@ impl Ask {
 /// Text width is estimated per character so this stays pure.
 pub fn fit_height(ask: &Ask, width: f32) -> f32 {
     let rows = |text: &str, px: f32| ((text.chars().count() as f32 * px) / width.max(120.0)).ceil().clamp(1.0, 3.0);
-    let mut h = 24.0 + 2.0 * 26.0 + 8.0; // kicker, a two-row headline, gap
+    let mut h = 24.0 + 2.0 * 26.0 + 8.0 + 24.0; // kicker, a two-row headline, gap, the project row
     if ask.questions.is_empty() {
         h += 16.0 + ask.lines.len() as f32 * 18.0 + if ask.options.is_empty() { 0.0 } else { 30.0 };
     } else {

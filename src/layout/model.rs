@@ -398,7 +398,8 @@ pub mod presets {
     pub fn live_default() -> TierSet {
         let h = Header { now_line: false, ..Header::default() };
         set([
-            t(Header::default(), vec![one(px(18.0), File)]),
+            // A slim progress row leaves room for the file at 330×140.
+            t(Header { progress: ProgressStyle::Segments, ..Header::default() }, vec![one(px(18.0), File)]),
             t(h, vec![one(px(22.0), Now), one(FILL, Plan), plain(px(34.0), &[(LimitsCompact, 1.0), (SystemMini, 1.0)])]),
             t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.5), (Agents, 1.0)]), framed(px(118.0), &[(WorkMix, 1.15), (Files, 1.0), (Limits, 1.0)])]),
             t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.4), (Squad, 1.1), (Buddy, 1.0)]), framed(px(124.0), &[(WorkMix, 1.4), (Files, 1.0), (Limits, 1.0), (System, 1.1)])]),

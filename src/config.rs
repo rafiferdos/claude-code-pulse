@@ -521,7 +521,11 @@ pub fn migrate(config: &mut Config) {
 
 pub fn load() -> Config {
     let mut config: Config = match std::fs::read(crate::paths::config_path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            // Unreadable (an older Pulse can't read a newer file): keep it before defaults overwrite it.
+            let _ = std::fs::write(crate::paths::config_path().with_extension("json.bad"), &bytes);
+            Config::default()
+        }),
         Err(_) => Config { version: VERSION, ..Config::default() },
     };
     migrate(&mut config);
