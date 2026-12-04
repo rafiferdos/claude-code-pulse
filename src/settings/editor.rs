@@ -7,7 +7,6 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, Pos2, Rect, RichText, St
 
 use crate::card::anim::Motion;
 use crate::card::render::{self, View};
-use crate::card::theme::{Tokens, PLAN};
 use crate::card::widgets::Draw;
 use crate::config::{self, Config};
 use crate::data::Snapshot;
@@ -152,17 +151,12 @@ impl Editor {
         let ctx = ui.ctx().clone();
         let area_id = egui::Id::new("layout-preview-layer");
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Middle, area_id), egui::emath::TSTransform::new(outer.min.to_vec2(), fit));
-        let dark = match config.card.theme {
-            config::ThemeChoice::Light => false,
-            config::ThemeChoice::Dark => true,
-            config::ThemeChoice::System => crate::win::system_dark(),
-        };
+        let dark = crate::card::skins::is_dark(config.card.theme);
         let now = self.born.elapsed().as_secs_f32();
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
         self.last = Instant::now();
         self.motion.fx = config.motion.effects();
         self.motion.frame(now, dt * config.motion.speed, config.motion.preset != config::MotionPreset::Off && crate::card::anim::motion_allowed());
-        let accent = config::parse_hex(&config.card.accent).map_or(PLAN, |[r, g, b]| Color32::from_rgb(r, g, b));
         let tier = self.tier;
         let session = if self.live { snap.sessions.iter().find(|s| s.id == "demo-1") } else { None };
         let layout = match session {
@@ -173,7 +167,7 @@ impl Editor {
         egui::Area::new(area_id).order(egui::Order::Middle).fixed_pos(Pos2::ZERO).constrain(false).interactable(false).show(&ctx, |ui| {
             let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(size[0], size[1]));
             ui.set_min_size(rect.size());
-            let t = Tokens::new(dark);
+            let (t, accent) = crate::card::skins::resolve(&config.card, dark);
             let p = ui.painter_at(rect.expand(2.0));
             p.rect_filled(rect, CornerRadius::same(8), t.surface);
             p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, if dark { Color32::from_rgb(0x44, 0x40, 0x3C) } else { Color32::from_rgb(0xD6, 0xD3, 0xD1) }), egui::StrokeKind::Outside);

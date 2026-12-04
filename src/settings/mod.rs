@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke};
 
-use crate::card::theme::{Tokens, PLAN};
+use crate::card::theme::PLAN;
 use crate::config::{self, Celebration, Config, FullscreenMode, LaunchMode, Mascot, MotionPreset, ThemeChoice, WindowMode};
 use crate::data::model::Source;
 use crate::data::{Feed, FeedSettings};
@@ -102,7 +102,7 @@ pub struct Settings {
     hotkey_errors: Vec<String>,
     hotkey_drafts: [String; 6],
     last_status: Instant,
-    dark: Option<bool>,
+    dark: Option<(bool, String, String)>,
 }
 
 impl Settings {
@@ -132,16 +132,13 @@ impl Settings {
     }
 
     fn style(&mut self, ctx: &egui::Context) {
-        let dark = match self.config.card.theme {
-            ThemeChoice::Light => false,
-            ThemeChoice::Dark => true,
-            ThemeChoice::System => crate::win::system_dark(),
-        };
-        if self.dark == Some(dark) {
+        let dark = crate::card::skins::is_dark(self.config.card.theme);
+        let key = (dark, self.config.card.skin.clone(), self.config.card.custom.join(""));
+        if self.dark.as_ref() == Some(&key) {
             return;
         }
-        self.dark = Some(dark);
-        let t = Tokens::new(dark);
+        self.dark = Some(key);
+        let (t, _) = crate::card::skins::resolve(&self.config.card, dark);
         let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         v.panel_fill = t.surface;
         v.window_fill = t.surface;
@@ -245,36 +242,106 @@ impl Settings {
             changed |= row(ui, "Rounded corners", "", |ui| toggle(ui, &mut c.rounded).changed());
         });
         section(ui, "Look", |ui| {
-            changed |= row(ui, "Theme", "", |ui| {
+            changed |= row(ui, "Skin", "The card's colours. Each has a light and a dark side.", |ui| {
+                let mut ch = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    let dark = crate::card::skins::is_dark(c.theme);
+                    for skin in crate::card::skins::SKINS.iter() {
+                        let mut probe = c.clone();
+                        probe.skin = skin.name.into();
+                        probe.accent_source = config::AccentSource::Skin;
+                        let (t, accent) = crate::card::skins::resolve(&probe, dark);
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(92.0, 40.0), egui::Sense::click());
+                        let selected = c.skin.eq_ignore_ascii_case(skin.name);
+                        ui.painter().rect_filled(rect, 8, t.surface);
+                        ui.painter().rect_stroke(rect, 8, Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { accent } else { t.muted }), egui::StrokeKind::Inside);
+                        ui.painter().rect_filled(egui::Rect::from_min_size(rect.left_bottom() + egui::vec2(8.0, -11.0), egui::vec2(46.0, 4.0)), 2, accent);
+                        ui.painter().text(rect.left_top() + egui::vec2(8.0, 7.0), egui::Align2::LEFT_TOP, skin.name, egui::FontId::proportional(11.5), t.fg);
+                        if resp.on_hover_text(skin.about).clicked() {
+                            c.skin = skin.name.into();
+                            ch = true;
+                        }
+                    }
+                    if ui.selectable_label(c.skin.eq_ignore_ascii_case("custom"), "Custom…").clicked() {
+                        c.skin = "Custom".into();
+                        ch = true;
+                    }
+                });
+                ch
+            });
+            if c.skin.eq_ignore_ascii_case("custom") {
+                changed |= row(ui, "Custom colours", "Background, panels, wells, text, quiet text, outlines, errors.", |ui| {
+                    let mut ch = false;
+                    let dark = crate::card::skins::is_dark(c.theme);
+                    let (t, _) = crate::card::skins::resolve(c, dark);
+                    let now = [t.surface, t.muted, t.well, t.fg, t.muted_fg, t.ring, t.destructive];
+                    c.custom.resize(7, String::new());
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, name) in ["Background", "Panels", "Wells", "Text", "Quiet text", "Outlines", "Errors"].iter().enumerate() {
+                            let mut col = now[i];
+                            if egui::color_picker::color_edit_button_srgba(ui, &mut col, egui::color_picker::Alpha::Opaque).on_hover_text(*name).changed() {
+                                c.custom[i] = format!("#{:02X}{:02X}{:02X}", col.r(), col.g(), col.b());
+                                ch = true;
+                            }
+                        }
+                        if ui.small_button("Copy").on_hover_text("Copy these colours to share").clicked() {
+                            ui.ctx().copy_text(c.custom.join(" "));
+                        }
+                        if ui.small_button("Paste").on_hover_text("Paste seven #RRGGBB colours").clicked() {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        }
+                    });
+                    let pasted = ui.ctx().input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None }));
+                    if let Some(text) = pasted {
+                        let hexes: Vec<String> = text.split(|ch: char| ch.is_whitespace() || ch == ',').filter(|h| config::parse_hex(h).is_some()).map(str::to_string).collect();
+                        if hexes.len() == 7 {
+                            c.custom = hexes;
+                            ch = true;
+                        }
+                    }
+                    ch
+                });
+            }
+            changed |= row(ui, "Light or dark", "Evening: dark from 7 pm to 7 am.", |ui| {
                 let mut ch = false;
                 ui.horizontal(|ui| {
-                    for (t, l) in [(ThemeChoice::System, "System"), (ThemeChoice::Light, "Light"), (ThemeChoice::Dark, "Dark")] {
+                    for (t, l) in [(ThemeChoice::System, "System"), (ThemeChoice::Light, "Light"), (ThemeChoice::Dark, "Dark"), (ThemeChoice::Schedule, "Evening")] {
                         ch |= ui.selectable_value(&mut c.theme, t, l).changed();
                     }
                 });
                 ch
             });
-            changed |= row(ui, "Progress colour", "", |ui| {
+            changed |= row(ui, "Accent", "The colour of progress and highlights.", |ui| {
                 let mut ch = false;
                 ui.horizontal(|ui| {
-                    for (hex, name) in [("", "Claude"), ("#3B82F6", "Blue"), ("#22C55E", "Green"), ("#A855F7", "Violet"), ("#EC4899", "Pink"), ("#F59E0B", "Amber")] {
-                        let color = config::parse_hex(hex).map_or(PLAN, |[r, g, b]| Color32::from_rgb(r, g, b));
-                        let selected = c.accent.eq_ignore_ascii_case(hex);
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-                        ui.painter().circle_filled(rect.center(), 10.0, color);
-                        if selected {
-                            ui.painter().circle_stroke(rect.center(), 12.0, Stroke::new(2.0, ui.visuals().text_color()));
-                        }
-                        if resp.on_hover_text(name).clicked() {
-                            c.accent = hex.to_string();
-                            ch = true;
-                        }
+                    for (a, l) in [(config::AccentSource::Skin, "Skin's"), (config::AccentSource::Windows, "Windows"), (config::AccentSource::Custom, "Mine")] {
+                        ch |= ui.selectable_value(&mut c.accent_source, a, l).changed();
                     }
-                    let r = ui.add(egui::TextEdit::singleline(&mut c.accent).hint_text("#RRGGBB").desired_width(80.0));
-                    ch |= r.changed() && (c.accent.is_empty() || config::parse_hex(&c.accent).is_some());
                 });
+                if c.accent_source == config::AccentSource::Custom {
+                    ui.horizontal(|ui| {
+                        for (hex, name) in [("#D97757", "Claude"), ("#3B82F6", "Blue"), ("#22C55E", "Green"), ("#A855F7", "Violet"), ("#EC4899", "Pink"), ("#F59E0B", "Amber")] {
+                            let color = config::parse_hex(hex).map_or(PLAN, |[r, g, b]| Color32::from_rgb(r, g, b));
+                            let selected = c.accent.eq_ignore_ascii_case(hex);
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                            ui.painter().circle_filled(rect.center(), 10.0, color);
+                            if selected {
+                                ui.painter().circle_stroke(rect.center(), 12.0, Stroke::new(2.0, ui.visuals().text_color()));
+                            }
+                            if resp.on_hover_text(name).clicked() {
+                                c.accent = hex.to_string();
+                                ch = true;
+                            }
+                        }
+                        let r = ui.add(egui::TextEdit::singleline(&mut c.accent).hint_text("#RRGGBB").desired_width(80.0));
+                        ch |= r.changed() && (c.accent.is_empty() || config::parse_hex(&c.accent).is_some());
+                    });
+                }
                 ch
             });
+            changed |= row(ui, "Calm mode", "No motion, softer colours.", |ui| toggle(ui, &mut c.calm).changed());
+            changed |= row(ui, "Focus mode", "Only progress and what's happening now; only the needs-you sound.", |ui| toggle(ui, &mut c.focus).changed());
         });
         changed
     }

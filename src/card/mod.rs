@@ -7,6 +7,7 @@ pub mod edit;
 pub mod hit;
 pub mod pages;
 pub mod render;
+pub mod skins;
 pub mod smart;
 pub mod theme;
 pub mod widgets;
@@ -29,7 +30,7 @@ use crate::layout::model::{ProgressStyle, TierId};
 use anim::{ease_out_cubic, Confetti, Motion};
 use pages::{Page, Pager};
 use render::{Click, View};
-use theme::{Tokens, DONE, PLAN};
+use theme::DONE;
 use widgets::{ghost, Draw};
 
 pub const CARD_MUTEX: &str = "Local\\ClaudePulseCard";
@@ -61,6 +62,9 @@ mod menu {
     pub const OVERVIEW: u32 = 15;
     pub const CLOSE: u32 = 16;
     pub const LAYOUT_WINDOW: u32 = 17;
+    pub const CALM: u32 = 18;
+    pub const FOCUS: u32 = 19;
+    pub const SKIN: u32 = 60; // + index
     pub const MODE: u32 = 20; // + index
     pub const STYLE: u32 = 30; // + index
     pub const MOTION: u32 = 40; // + index
@@ -174,16 +178,7 @@ fn set_backdrop(hwnd: HWND, backdrop: config::Backdrop) {
 }
 
 fn dark_mode(choice: ThemeChoice) -> bool {
-    match std::env::var("PULSE_THEME").as_deref() {
-        Ok("light") => return false,
-        Ok("dark") => return true,
-        _ => {}
-    }
-    match choice {
-        ThemeChoice::Light => false,
-        ThemeChoice::Dark => true,
-        ThemeChoice::System => crate::win::system_dark(),
-    }
+    skins::is_dark(choice)
 }
 
 /// The saved rect if it is still on a monitor, else the bottom-right of the work area.
@@ -336,6 +331,13 @@ impl CardApp {
         m.push((menu::EDIT_LAYOUT, if self.editor.on { "Stop editing the layout".into() } else { format!("Edit layout here ({})", tier.1.label()) }, self.editor.on));
         m.push((menu::LAYOUT_WINDOW, "Layout editor window…".into(), false));
         m.push((menu::SETTINGS, "Settings…".into(), false));
+        m.push((menu::FOCUS, "Focus mode".into(), self.config.card.focus));
+        m.push((menu::CALM, "Calm mode".into(), self.config.card.calm));
+        m.push((0, "Skin>".into(), false));
+        for (i, skin) in skins::SKINS.iter().enumerate() {
+            m.push((menu::SKIN + i as u32, skin.name.into(), self.config.card.skin.eq_ignore_ascii_case(skin.name)));
+        }
+        m.push((0, "<".into(), false));
         m.push((0, String::new(), false));
         m.push((0, "Window>".into(), false));
         for (i, mode) in WindowMode::ALL.iter().enumerate() {
@@ -464,6 +466,24 @@ impl CardApp {
                     menu::EDIT_LAYOUT => self.toggle_editing(),
                     menu::LAYOUT_WINDOW => crate::win::launch(&["--settings", "--page", "layout", "--tier", &format!("{:?}", tier.1).to_lowercase(), if tier.0 { "--live" } else { "--idle" }]),
                     menu::SETTINGS => crate::win::launch(&["--settings"]),
+                    menu::FOCUS | menu::CALM => {
+                        let mut on_disk = config::load();
+                        if id == menu::FOCUS {
+                            on_disk.card.focus = !self.config.card.focus;
+                        } else {
+                            on_disk.card.calm = !self.config.card.calm;
+                        }
+                        config::save(&on_disk);
+                        self.watch.saved();
+                        self.config = on_disk;
+                    }
+                    id if (menu::SKIN..menu::SKIN + skins::SKINS.len() as u32).contains(&id) => {
+                        let mut on_disk = config::load();
+                        on_disk.card.skin = skins::SKINS[(id - menu::SKIN) as usize].name.into();
+                        config::save(&on_disk);
+                        self.watch.saved();
+                        self.config = on_disk;
+                    }
                     menu::PIN => {
                         self.config.card.pinned = !self.config.card.pinned;
                         self.save_card_fields();
@@ -661,7 +681,7 @@ impl eframe::App for CardApp {
         self.last_frame = Instant::now();
         let now = self.born.elapsed().as_secs_f32();
         let fx = self.config.motion.effects();
-        let motion_on = anim::motion_allowed() && self.config.motion.preset != config::MotionPreset::Off;
+        let motion_on = anim::motion_allowed() && self.config.motion.preset != config::MotionPreset::Off && !self.config.card.calm;
         self.motion.fx = fx;
         self.motion.frame(now, dt * self.config.motion.speed, motion_on);
         if changed {
@@ -713,14 +733,12 @@ impl eframe::App for CardApp {
 
         let rect = ui.max_rect();
         ui.set_opacity(appear);
-        let mut t = Tokens::new(dark);
+        let (mut t, accent) = skins::resolve(&self.config.card, dark);
         let translucent = self.config.card.backdrop != config::Backdrop::Solid;
         if translucent {
             t.surface = t.surface.gamma_multiply(0.72);
         }
         ui.painter().rect_filled(rect, CornerRadius::ZERO, t.surface);
-        let accent = config::parse_hex(&self.config.card.accent).map_or(PLAN, |[r, g, b]| Color32::from_rgb(r, g, b));
-
         let snap = self.feed.snap.clone();
         let list = pages::pages(&snap);
         let index = self.pager.index(&list);
@@ -733,6 +751,8 @@ impl eframe::App for CardApp {
         };
         // `PULSE_PRESET` shows one preset, for screenshots and trying them out.
         let forced = std::env::var("PULSE_PRESET").ok().and_then(|n| crate::layout::model::presets::by_name(&n)).filter(|_| live_set);
+        // Focus mode: just the progress and what's happening now.
+        let forced = forced.or_else(|| (self.config.card.focus && live_set && !self.editor.on).then(|| crate::layout::model::presets::by_name("Focus")).flatten());
         let layout = match (forced, shown) {
             (Some(p), _) => p.get(tier).clone(),
             (None, Some(sess)) if self.config.layout_mode == config::LayoutMode::Auto => crate::layout::auto::live(sess, tier),

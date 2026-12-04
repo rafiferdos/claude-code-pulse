@@ -9,7 +9,7 @@ use super::numbers::{count, ring};
 use super::{badge, check, icon, label, runs, spinner, text, text_width, tile, Draw};
 use crate::card::anim::{ease_out_back, ease_out_cubic};
 use crate::data::model::{duration, now_ms, span, tokens, Live};
-use crate::card::theme::{font, kind, meter, PLAN};
+use crate::card::theme::{font, kind, meter};
 
 /// One line of quick facts; items that do not fit are left out.
 pub fn stats(d: &mut Draw, rect: Rect, live: &Live) {
@@ -73,8 +73,8 @@ pub fn plan(d: &mut Draw, rect: Rect, live: &Live) {
             "completed" => {
                 let age = d.m.age(&format!("plan-done-{i}-{}", step.text));
                 let pop = if age < 0.4 { ease_out_back(age / 0.4) } else { 1.0 };
-                d.p.circle_filled(c, 7.0 * pop.max(0.3), PLAN.gamma_multiply(0.2));
-                check(&d.p, c, 10.0, ease_out_cubic((age - 0.1) / 0.35), Stroke::new(1.7, PLAN));
+                d.p.circle_filled(c, 7.0 * pop.max(0.3), d.accent.gamma_multiply(0.2));
+                check(&d.p, c, 10.0, ease_out_cubic((age - 0.1) / 0.35), Stroke::new(1.7, d.accent));
                 label(&d.p, rect.left() + 22.0, y, &step.text, font(12.0, false), d.t.muted_fg, max_w);
             }
             "in_progress" => {

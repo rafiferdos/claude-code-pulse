@@ -43,6 +43,20 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
+    /// Dark from 19:00 to 07:00.
+    Schedule,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentSource {
+    /// The skin's own accent.
+    #[default]
+    Skin,
+    /// Windows' accent colour.
+    Windows,
+    /// `accent`.
+    Custom,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,11 +87,35 @@ pub struct CardPrefs {
     pub scale: f32,
     /// Round corners (Windows 11).
     pub rounded: bool,
+    /// Colour scheme (see `card::skins`), or "Custom".
+    pub skin: String,
+    pub accent_source: AccentSource,
+    /// The custom skin: surface, muted, well, text, muted text, ring, destructive.
+    pub custom: Vec<String>,
+    /// No motion, softer colours.
+    pub calm: bool,
+    /// Only the progress and the title; only the attention sound.
+    pub focus: bool,
 }
 
 impl Default for CardPrefs {
     fn default() -> Self {
-        Self { rect: None, pinned: false, window_mode: WindowMode::OnTop, theme: ThemeChoice::System, backdrop: Backdrop::Solid, opacity: 1.0, accent: String::new(), scale: 1.0, rounded: true }
+        Self {
+            rect: None,
+            pinned: false,
+            window_mode: WindowMode::OnTop,
+            theme: ThemeChoice::System,
+            backdrop: Backdrop::Solid,
+            opacity: 1.0,
+            accent: String::new(),
+            scale: 1.0,
+            rounded: true,
+            skin: "Stone".into(),
+            accent_source: AccentSource::Skin,
+            custom: Vec::new(),
+            calm: false,
+            focus: false,
+        }
     }
 }
 
@@ -403,6 +441,9 @@ pub const VERSION: u32 = 2;
 /// Brings a config written by an older Pulse up to date.
 pub fn migrate(config: &mut Config) {
     if config.version < 2 {
+        if !config.card.accent.is_empty() {
+            config.card.accent_source = AccentSource::Custom;
+        }
         // Acrylic and Mica were hidden in 0.1.1; they drew a grey card.
         config.card.backdrop = Backdrop::Solid;
         // An untouched 0.1 layout moves to Auto; one the person edited stays theirs.

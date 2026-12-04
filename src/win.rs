@@ -322,6 +322,14 @@ pub fn class_name(hwnd: HWND) -> String {
 }
 
 /// Follows Windows' app theme; `PULSE_THEME=light|dark` overrides it.
+/// Windows' accent colour (the one in Settings › Personalisation › Colours).
+pub fn windows_accent() -> Option<eframe::egui::Color32> {
+    let mut argb = 0u32;
+    let mut opaque = windows::core::BOOL::default();
+    unsafe { windows::Win32::Graphics::Dwm::DwmGetColorizationColor(&mut argb, &mut opaque) }.ok()?;
+    Some(eframe::egui::Color32::from_rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8))
+}
+
 pub fn system_dark() -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");

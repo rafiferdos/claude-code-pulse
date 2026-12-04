@@ -7,7 +7,7 @@ use lucide_icons::Icon as LucideIcon;
 use super::{check, hgrad, icon, Draw};
 use crate::card::anim::{ease_out_back, ease_out_cubic};
 use crate::data::model::Live;
-use crate::card::theme::{kind, DONE, PLAN};
+use crate::card::theme::{kind, DONE};
 
 /// How far along the plan is, 0..=1: each step owns an equal segment, a
 /// finished step fills its segment and the step being worked on fills half.
@@ -116,7 +116,7 @@ pub fn track(d: &mut Draw, rect: Rect, live: &Live, mood: &Mood, px: f32) -> Pos
     if all {
         let age = d.m.age("flag-sparkle");
         let a = (1.0 - (age - 1.2).max(0.0) / 2.0).clamp(0.35, 1.0) * ease_out_cubic(age / 0.4);
-        icon(&d.p, flag_c + Vec2::new(-3.0, -14.0), LucideIcon::Sparkles, 11.0, PLAN.gamma_multiply(a));
+        icon(&d.p, flag_c + Vec2::new(-3.0, -14.0), LucideIcon::Sparkles, 11.0, d.accent.gamma_multiply(a));
     }
 
     // Pip, its hop, its bubble, and its sleep.

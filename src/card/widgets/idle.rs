@@ -4,7 +4,7 @@ use eframe::egui::{Align2, CornerRadius, Pos2, Rect, Vec2};
 use lucide_icons::Icon as LucideIcon;
 
 use super::{bar, icon, label, runs, text, Draw};
-use crate::card::theme::{font, mix, PLAN, WARN};
+use crate::card::theme::{font, mix, WARN};
 use crate::data::model::{now_ms, span, tokens};
 use crate::data::stats::{utc_offset_minutes, Day, Stats};
 use crate::data::usage::Limit;
@@ -193,7 +193,7 @@ pub fn streak(d: &mut Draw, rect: Rect, stats: &Stats) {
 pub fn next_reset(d: &mut Draw, rect: Rect, limits: &[Limit], note: &str) {
     let mid = rect.top() + rect.height().min(40.0) / 2.0;
     let next = limits.iter().filter_map(|l| l.resets_in.map(|r| (l, r))).min_by_key(|(_, r)| *r);
-    icon(&d.p, Pos2::new(rect.left() + 10.0, mid), LucideIcon::Hourglass, 16.0, PLAN);
+    icon(&d.p, Pos2::new(rect.left() + 10.0, mid), LucideIcon::Hourglass, 16.0, d.accent);
     match next {
         Some((l, r)) => {
             let big = text(&d.p, Pos2::new(rect.left() + 26.0, mid), Align2::LEFT_CENTER, &span(r), font(20.0, true), d.t.fg);
