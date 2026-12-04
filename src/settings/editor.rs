@@ -213,8 +213,8 @@ fn height_control(ui: &mut egui::Ui, height: &mut Height, id: usize) -> bool {
         changed |= ui.selectable_label(matches!(height, Height::Px(_)), "Fixed").clicked().then(|| *height = Height::Px(120.0)).is_some();
     });
     match height {
-        Height::Fill(w) => changed |= ui.add(egui::DragValue::new(w).range(0.2..=5.0).speed(0.05).prefix("× ")).changed(),
-        Height::Px(px) => changed |= ui.add(egui::DragValue::new(px).range(24.0..=600.0).speed(1.0).suffix(" pt")).changed(),
+        Height::Fill(w) => changed |= ui.add(egui::DragValue::new(w).range(0.2..=5.0).clamp_existing_to_range(false).speed(0.05).prefix("× ")).changed(),
+        Height::Px(px) => changed |= ui.add(egui::DragValue::new(px).range(4.0..=600.0).clamp_existing_to_range(false).speed(1.0).suffix(" pt")).changed(),
         Height::Auto => {}
     }
     changed
@@ -300,7 +300,7 @@ fn controls(ui: &mut egui::Ui, set: &mut TierSet, tier: TierId, live: bool) -> b
                         }
                     });
                     ui.horizontal(|ui| {
-                        changed |= ui.add(egui::Slider::new(&mut cell.weight, 0.3..=3.0).text("width")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut cell.weight, 0.1..=3.0).clamping(egui::SliderClamping::Edits).text("width")).changed();
                         changed |= ui.checkbox(&mut cell.framed, "Panel").on_hover_text("Draw a titled panel around it").changed();
                         if ui.small_button("Remove column").clicked() {
                             acts.push(Act::CellDelete(ri, ci));

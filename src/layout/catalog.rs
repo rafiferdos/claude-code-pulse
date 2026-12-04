@@ -51,6 +51,7 @@ pub fn info(c: Comp) -> Info {
         Clock => i("Clock", "The time of day", LucideIcon::Clock, 40.0, 24.0, true),
         Buddy => i("Buddy", "Your character, big, saying what Claude is doing", LucideIcon::Smile, 120.0, 56.0, false),
         Squad => i("Squad", "Each subagent as a little character with its task", LucideIcon::Users, 90.0, 44.0, false),
+        File => i("File", "One line: the file Claude is working on, and how often it changed", LucideIcon::FileCode, 20.0, 16.0, false),
         Now => i("Now", "One line: what Claude is doing this second, the last two calls fading after it", LucideIcon::Zap, 22.0, 18.0, false),
         Ask => i("Request", "What a waiting session asks for: the command, file or question", LucideIcon::ShieldAlert, 90.0, 40.0, false),
         Timeline => i("Timeline", "Tool calls over the last ten minutes, as bars in time", LucideIcon::ChartGantt, 56.0, 30.0, false),

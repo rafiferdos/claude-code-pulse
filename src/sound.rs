@@ -203,7 +203,7 @@ pub fn play(pack: Pack, e: Event, volume: f32) {
     // whole run (a few KB each; volumes are rounded so there are few).
     static CACHE: OnceLock<Mutex<HashMap<(Pack, Event, u8), &'static [u8]>>> = OnceLock::new();
     let step = (volume.clamp(0.0, 1.0) * 10.0).round() as u8;
-    let wav: &'static [u8] = *CACHE.get_or_init(Default::default).lock().unwrap().entry((pack, e, step)).or_insert_with(|| Box::leak(synth(pack, tune(e), step as f32 / 10.0).into_boxed_slice()));
+    let wav: &'static [u8] = CACHE.get_or_init(Default::default).lock().unwrap().entry((pack, e, step)).or_insert_with(|| Box::leak(synth(pack, tune(e), step as f32 / 10.0).into_boxed_slice()));
     unsafe {
         let _ = PlaySoundW(PCWSTR(wav.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }

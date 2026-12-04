@@ -516,6 +516,7 @@ impl Settings {
             });
             changed |= row(ui, "Show the request large", "A session that needs you fills the card with what it asks for and a button to answer it.", |ui| toggle(ui, &mut s.attention_view).changed());
             changed |= row(ui, "Show commands and questions", "The command, file or question itself, with anything secret-looking masked. Off shows only the tool's name.", |ui| toggle(ui, &mut s.show_details).changed());
+            changed |= row(ui, "Grow to fit questions", "When Claude asks a question with choices, the card grows to show every one, then goes back to its size. Show does the same for any request.", |ui| toggle(ui, &mut s.grow_to_fit).changed());
             changed |= row(ui, "Remind me", "Pops over again after 2 and 5 minutes while a request is still waiting.", |ui| toggle(ui, &mut s.nudge).changed());
         });
         changed

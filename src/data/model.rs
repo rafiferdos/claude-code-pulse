@@ -166,6 +166,14 @@ impl Live {
         (!done.is_empty()).then(|| done.iter().sum::<u64>() / done.len() as u64)
     }
 
+    /// The file being worked on: the newest edit, else the newest read.
+    /// (name, verb, edits to it this turn, still running)
+    pub fn focus_file(&self) -> Option<(&str, &str, u32, bool)> {
+        let pick = |cat: &str| self.log.iter().rev().find(|a| a.cat == cat && !a.target.is_empty());
+        let a = pick("edit").or_else(|| pick("read"))?;
+        Some((a.target.as_str(), a.verb.as_str(), self.edits.get(&a.target).copied().unwrap_or(0), a.is_live))
+    }
+
     /// Edits per changed file, newest first; v1 files carry no counts.
     pub fn changed(&self) -> Vec<(String, u32)> {
         let mut out: Vec<(String, u32)> = self
@@ -383,6 +391,20 @@ pub fn gb(bytes: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_file_prefers_the_newest_edit() {
+        let act = |cat: &str, verb: &str, target: &str, live: bool| Act { cat: cat.into(), verb: verb.into(), target: target.into(), is_live: live, ..Act::default() };
+        let mut live = Live::default();
+        assert_eq!(live.focus_file(), None);
+        live.log.push(act("read", "Read", "a.rs", false));
+        assert_eq!(live.focus_file(), Some(("a.rs", "Read", 0, false)));
+        live.log.push(act("edit", "Edited", "b.rs", false));
+        live.edits.insert("b.rs".into(), 2);
+        live.log.push(act("read", "Reading", "c.rs", true));
+        live.log.push(act("shell", "Running", "cargo test", true));
+        assert_eq!(live.focus_file(), Some(("b.rs", "Edited", 2, false)), "an edit outranks a later read");
+    }
 
     #[test]
     fn reads_v1_and_v2_live_files() {

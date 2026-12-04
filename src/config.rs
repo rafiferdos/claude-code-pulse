@@ -207,6 +207,8 @@ pub struct Smart {
     pub show_details: bool,
     /// Pop over again at 2 and 5 minutes while a request waits.
     pub nudge: bool,
+    /// Grow the card to show every question and choice, then shrink back.
+    pub grow_to_fit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +249,7 @@ impl Default for Smart {
             attention_view: true,
             show_details: true,
             nudge: true,
+            grow_to_fit: true,
         }
     }
 }
@@ -484,7 +487,7 @@ pub enum LayoutMode {
     Custom,
 }
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Brings a config written by an older Pulse up to date.
 pub fn migrate(config: &mut Config) {
@@ -503,6 +506,14 @@ pub fn migrate(config: &mut Config) {
             config.layout_mode = LayoutMode::Auto;
         } else {
             config.layout_mode = LayoutMode::Custom;
+        }
+    }
+    if config.version < 3 {
+        // 0.2.2: the smallest card shows the file Claude is on, not a 4 pt colour bar.
+        // Only a compact tier still holding that old body changes; the header stays the person's.
+        let compact = &mut config.layouts.live.tiers[0];
+        if compact.rows == [crate::layout::model::Row::single(crate::layout::model::Height::Px(4.0), crate::layout::model::Comp::MixBar, false)] {
+            compact.rows = vec![crate::layout::model::Row::single(crate::layout::model::Height::Px(18.0), crate::layout::model::Comp::File, false)];
         }
     }
     config.version = VERSION;
@@ -614,6 +625,25 @@ mod tests {
         migrate(&mut edited);
         assert_eq!(edited.layout_mode, LayoutMode::Custom, "a layout the person made stays theirs");
         assert_eq!(edited.layouts.live, presets::ticker());
+    }
+
+    #[test]
+    fn version_2_compact_body_gets_the_file() {
+        use crate::layout::model::{presets, Comp, Height, ProgressStyle, Row};
+        let mut c = Config { version: 2, layout_mode: LayoutMode::Custom, ..Config::default() };
+        c.layouts.live.tiers[0].rows = vec![Row::single(Height::Px(4.0), Comp::MixBar, false)];
+        c.layouts.live.tiers[0].header.progress = ProgressStyle::Segments;
+        c.layouts.live.tiers[1] = presets::zen().tiers[1].clone();
+        migrate(&mut c);
+        assert_eq!(c.layouts.live.tiers[0].items(), vec![Comp::File]);
+        assert_eq!(c.layouts.live.tiers[0].header.progress, ProgressStyle::Segments, "the person's header stays");
+        assert_eq!(c.layouts.live.tiers[1], presets::zen().tiers[1], "other tiers are untouched");
+        let mut edited = Config { version: 2, ..Config::default() };
+        edited.layouts.live.tiers[0].rows = vec![Row::single(Height::Px(30.0), Comp::Plan, false)];
+        let before = edited.layouts.live.clone();
+        migrate(&mut edited);
+        assert_eq!(edited.layouts.live, before, "an edited compact tier stays");
+        assert!(Config::default().smart.grow_to_fit);
     }
 
     #[test]

@@ -379,9 +379,34 @@ impl Smart {
     }
 }
 
+/// Where the card goes when it grows to `size` for a while: the corner nearest
+/// the screen's edge stays put, and it stays inside the work area.
+pub fn grow_rect(from: [i32; 4], size: [i32; 2], work: RECT) -> [i32; 4] {
+    let (ww, wh) = (work.right - work.left, work.bottom - work.top);
+    let (w, h) = (size[0].min(ww).max(1), size[1].min(wh).max(1));
+    let right = from[0] + from[2] / 2 > work.left + ww / 2;
+    let bottom = from[1] + from[3] / 2 > work.top + wh / 2;
+    let x = if right { from[0] + from[2] - w } else { from[0] };
+    let y = if bottom { from[1] + from[3] - h } else { from[1] };
+    [x.clamp(work.left, work.right - w), y.clamp(work.top, work.bottom - h), w, h]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn growing_keeps_the_nearest_corner() {
+        let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        // Bottom right: grows up and to the left.
+        assert_eq!(grow_rect([1500, 880, 400, 150], [600, 500], work), [1300, 530, 600, 500]);
+        // Top left: grows down and to the right.
+        assert_eq!(grow_rect([20, 20, 400, 150], [600, 500], work), [20, 20, 600, 500]);
+        // Too big for the screen: as big as fits, inside it.
+        assert_eq!(grow_rect([20, 20, 400, 150], [3000, 2000], work), [0, 0, 1920, 1040]);
+        // Near the top but pushed past the bottom: clamped up.
+        assert_eq!(grow_rect([100, 400, 400, 150], [400, 800], work), [100, 240, 400, 800]);
+    }
 
     #[test]
     fn free_spot_moves_only_when_covered_and_nothing_is_maximized() {
@@ -400,7 +425,6 @@ mod tests {
         assert_eq!(free_spot(home, work, &[(w, false), (r(0, 0, 1920, 1040), true)]), None);
     }
 
-    #[test]
     /// Counts this desktop's app windows (no titles): `cargo test -- --ignored counts_windows --nocapture`.
     #[test]
     #[ignore]

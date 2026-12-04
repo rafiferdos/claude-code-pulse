@@ -347,6 +347,25 @@ pub fn summarize<'a>(files: impl Iterator<Item = (&'a str, &'a FileAgg)>, offset
     Stats { ready: true, today_index: today, days, hours, projects, recent, models, streak, sessions_total }
 }
 
+/// Runs the index on its own lowest-priority thread; `slot` receives each new summary.
+pub fn spawn(slot: std::sync::Arc<std::sync::Mutex<std::sync::Arc<Stats>>>) {
+    let _ = std::thread::Builder::new().name("pulse-stats".into()).spawn(move || {
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        }
+        let mut index = Index::load();
+        *slot.lock().unwrap() = std::sync::Arc::new(index.summary());
+        loop {
+            index.dirty = false;
+            if index.refresh(Duration::from_secs(4)) {
+                *slot.lock().unwrap() = std::sync::Arc::new(index.summary());
+            }
+            std::thread::sleep(if index.behind() { Duration::from_millis(200) } else { Duration::from_secs(90) });
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,23 +398,4 @@ mod tests {
         assert_eq!(stats.streak, 1, "yesterday counts while today is still empty");
         assert_eq!(stats.recent[0].project, "shop");
     }
-}
-
-/// Runs the index on its own lowest-priority thread; `slot` receives each new summary.
-pub fn spawn(slot: std::sync::Arc<std::sync::Mutex<std::sync::Arc<Stats>>>) {
-    let _ = std::thread::Builder::new().name("pulse-stats".into()).spawn(move || {
-        unsafe {
-            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
-            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-        }
-        let mut index = Index::load();
-        *slot.lock().unwrap() = std::sync::Arc::new(index.summary());
-        loop {
-            index.dirty = false;
-            if index.refresh(Duration::from_secs(4)) {
-                *slot.lock().unwrap() = std::sync::Arc::new(index.summary());
-            }
-            std::thread::sleep(if index.behind() { Duration::from_millis(200) } else { Duration::from_secs(90) });
-        }
-    });
 }

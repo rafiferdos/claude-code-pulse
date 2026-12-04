@@ -130,7 +130,9 @@ fn is_ours(hook: &Value) -> bool {
 }
 
 /// `settings` with Pulse's hook added to every event it listens to (once).
-pub fn with_hook(mut settings: Value, command: &str) -> Value {
+pub fn with_hook(settings: Value, command: &str) -> Value {
+    // An older Pulse hook may point at an exe that moved: replace it, don't keep it.
+    let mut settings = without_hook(settings);
     let settings_obj = settings.as_object_mut().expect("settings is an object");
     let hooks = settings_obj.entry("hooks").or_insert_with(|| json!({}));
     if !hooks.is_object() {
@@ -187,7 +189,11 @@ pub fn set_installed(on: bool) -> Result<(), String> {
     let command = format!("\"{}\" --hook", exe.display());
     let next = if on { with_hook(settings, &command) } else { without_hook(settings) };
     if let Some(bytes) = original {
-        std::fs::write(path.with_extension("json.pulse-backup"), bytes).map_err(|e| e.to_string())?;
+        // The first backup holds the settings from before Pulse; never overwrite it.
+        let backup = path.with_extension("json.pulse-backup");
+        if !backup.exists() {
+            std::fs::write(backup, bytes).map_err(|e| e.to_string())?;
+        }
     }
     crate::paths::write_json_atomic(&path, &next).map_err(|e| e.to_string())
 }
@@ -208,6 +214,10 @@ mod tests {
         assert!(added["hooks"]["PermissionRequest"].is_array());
         let twice = with_hook(added.clone(), "\"C:\\x\\claude-pulse.exe\" --hook");
         assert_eq!(twice, added, "installing twice changes nothing");
+        let moved = with_hook(added.clone(), "\"D:\\y\\claude-pulse.exe\" --hook");
+        let text = moved.to_string();
+        assert!(text.contains("D:\\\\y") && !text.contains("C:\\\\x"), "a moved exe replaces the old hook");
+        assert_eq!(moved["hooks"]["Stop"].as_array().unwrap().len(), 2);
         let removed = without_hook(added);
         assert_eq!(removed, settings, "removal restores the original");
     }

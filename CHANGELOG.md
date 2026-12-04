@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2 (2026-12-04)
+
+- Compact card: the current step, the action running now with its running time, and the file Claude is working on (new File component). A "may be stuck" warning shows where you look.
+- Questions and plan approvals from the transcript count as waiting for you, so they reach the attention view even without a hook. A question's every option and description is shown, and the card grows to fit it, then shrinks back (Settings › Grow to fit questions). Show on the compact card does the same for any request.
+- Fixed: a session stayed "Error" after a failed call that Claude retried past.
+- Fixed: an interrupted turn could keep showing as working.
+- Fixed: masking missed `Authorization: Bearer …`, PowerShell `$env:` secrets and quoted values with spaces; URLs no longer show credentials or query strings.
+- Fixed: the second and third window modes in the right-click menu ran other commands.
+- Fixed: Undo while editing could write one size's layout into another after a resize.
+- Fixed: the layout editor in Settings raised small row heights and narrow widths on its own.
+- Fixed: the hotkey key F couldn't be used.
+- Fixed: adding the hook again after moving the app left the old path in place, and overwrote the backup of your original settings.
+
 ## 0.2.1 (2026-12-04)
 
 - Editing on the card: a component dropped from the tray onto the middle of another gets its own row, instead of stacking into a full cell where it could be squeezed out.

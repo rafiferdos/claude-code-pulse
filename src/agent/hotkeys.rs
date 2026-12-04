@@ -40,7 +40,7 @@ pub fn parse(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
                     "end" => 0x23,
                     "pageup" => 0x21,
                     "pagedown" => 0x22,
-                    f if f.starts_with('f') && f.len() <= 3 => {
+                    f if f.len() >= 2 && f.len() <= 3 && f.starts_with('f') && f[1..].chars().all(|c| c.is_ascii_digit()) => {
                         let n: u32 = f[1..].parse().ok()?;
                         if !(1..=24).contains(&n) {
                             return None;
@@ -95,6 +95,7 @@ mod tests {
         assert_eq!(parse("ctrl + shift + ]"), Some((MOD_CONTROL | MOD_SHIFT, 0xDD)));
         assert_eq!(parse("Win+Alt+Space").unwrap().1, 0x20);
         assert_eq!(parse("Alt+F4").unwrap().1, 0x73);
+        assert_eq!(parse("Win+Alt+F").unwrap().1, 'F' as u32, "the letter F is a key, not an F-key");
         assert_eq!(parse("P"), None, "a key needs a modifier");
         assert_eq!(parse("Win+Banana"), None);
     }

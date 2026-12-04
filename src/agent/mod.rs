@@ -215,12 +215,10 @@ impl Agent {
             hotkeys::TOGGLE => self.toggle(),
             hotkeys::NEXT => self.send_or_open(command::NEXT),
             hotkeys::PREV => self.send_or_open(command::PREV),
-            hotkeys::MODE => {
-                if !card::send(command::CYCLE_MODE) {
-                    self.config.card.window_mode = self.config.card.window_mode.next();
-                    config::save(&self.config);
-                    self.watch.saved();
-                }
+            hotkeys::MODE if !card::send(command::CYCLE_MODE) => {
+                self.config.card.window_mode = self.config.card.window_mode.next();
+                config::save(&self.config);
+                self.watch.saved();
             }
             hotkeys::PEEK => self.send_or_open(command::PEEK),
             hotkeys::EDIT => self.send_or_open(command::EDIT),
@@ -373,11 +371,9 @@ impl Agent {
                         self.auto_shown = true;
                         crate::win::launch(&["--card"]);
                     }
-                } else if card_open && self.auto_shown && needs == 0 {
-                    if self.idle_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(60) {
-                        card::send(command::AUTO_CLOSE);
-                        self.auto_shown = false;
-                    }
+                } else if card_open && self.auto_shown && needs == 0 && self.idle_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(60) {
+                    card::send(command::AUTO_CLOSE);
+                    self.auto_shown = false;
                 }
             }
             LaunchMode::Always | LaunchMode::Manual => {}
@@ -493,11 +489,7 @@ impl Agent {
             ids::HIDE => {
                 card::send(command::CLOSE);
             }
-            ids::OVERVIEW => {
-                if !card::send(command::OVERVIEW) {
-                    self.open_card();
-                }
-            }
+            ids::OVERVIEW if !card::send(command::OVERVIEW) => self.open_card(),
             ids::SETTINGS => crate::win::launch(&["--settings"]),
             ids::LAYOUT => crate::win::launch(&["--settings", "--page", "layout"]),
             ids::PAUSE => {

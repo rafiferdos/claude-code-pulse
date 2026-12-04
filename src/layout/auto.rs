@@ -13,6 +13,12 @@ fn framed(h: Height, cells: &[(Comp, f32)]) -> Row {
     Row::new(h, cells.iter().map(|(c, w)| Cell::one(*c, *w, true)).collect())
 }
 
+/// Compact: a thin progress line, the hero (step, title, now-line, clock) and the file.
+pub fn compact() -> TierLayout {
+    let header = Header { progress: super::model::ProgressStyle::Line, ..Header::default() };
+    TierLayout { header, rows: vec![one(Height::Px(18.0), Comp::File)], priority: vec![Comp::File] }
+}
+
 pub fn live(s: &Session, tier: TierId) -> TierLayout {
     use Comp::*;
     let live = &s.live;
@@ -23,10 +29,15 @@ pub fn live(s: &Session, tier: TierId) -> TierLayout {
     let quiet = Header { now_line: false, ..Header::default() };
     let fill = Height::Fill(1.0);
     let (rows, priority) = match tier {
-        TierId::Compact => return TierLayout::new(Header::default(), vec![one(Height::Px(4.0), MixBar)]),
+        // The smallest card keeps only what you'd glance for: the step, what
+        // runs now (the now-line), and the file it's on.
+        TierId::Compact => return compact(),
         TierId::Small => {
             let main = if plan { Plan } else if running >= 2 { Squad } else { Activity };
-            (vec![one(Height::Px(22.0), Now), one(fill, main), Row::new(Height::Px(34.0), vec![Cell::one(LimitsCompact, 1.0, false), Cell::one(SystemMini, 1.0, false)])], vec![Now, main])
+            (
+                vec![one(Height::Px(22.0), Now), one(Height::Px(20.0), File), one(fill, main), Row::new(Height::Px(34.0), vec![Cell::one(LimitsCompact, 1.0, false), Cell::one(SystemMini, 1.0, false)])],
+                vec![Now, main, File],
+            )
         }
         TierId::Medium => {
             let side = if running >= 2 { Squad } else if any_agents { Agents } else { Buddy };
@@ -85,6 +96,9 @@ mod tests {
         assert!(l.items().contains(&Comp::Squad) && l.items().contains(&Comp::Errors) && l.items().contains(&Comp::Activity));
         let small = live(&session(0, 3, 0), TierId::Small);
         assert!(small.items().contains(&Comp::Squad));
-        assert!(live(&session(5, 0, 0), TierId::Compact).items().contains(&Comp::MixBar));
+        let c = live(&session(5, 0, 0), TierId::Compact);
+        assert!(c.items() == vec![Comp::File] && c.header.now_line && c.header.clock, "compact: the file, with the now-line in the header");
+        let s = live(&session(0, 0, 0), TierId::Small);
+        assert!(s.ordered().iter().position(|x| *x == Comp::File) > s.ordered().iter().position(|x| *x == Comp::Now), "the file gives way before what runs now");
     }
 }

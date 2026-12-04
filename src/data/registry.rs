@@ -65,7 +65,7 @@ pub fn live(alive: impl Fn(u32, u64) -> bool) -> Vec<Entry> {
         .filter_map(|e| parse(&e.path()))
         .filter(|e| alive(e.pid, e.proc_start.parse().unwrap_or(0)))
         .collect();
-    out.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    out.sort_by_key(|a| a.started_at);
     out
 }
 

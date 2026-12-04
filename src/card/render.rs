@@ -377,12 +377,21 @@ fn now_line(d: &mut Draw, r: Rect, v: &View, live: &Live, accent: Color32, all_d
             tile(&d.p, tile_r, accent, if all_done { LucideIcon::Check } else { LucideIcon::Pause }, 0.0);
             runs(&d.p, text_pos, &[(&summary, font(size, false), d.t.muted_fg)], max);
         }
+    } else if session.stuck(crate::data::model::now_ms()) {
+        // The stuck detector already rings; say it where you look, too.
+        let quiet = crate::data::model::now_ms().saturating_sub(session.last_ms) / 60_000;
+        let what = if quiet >= 1 { format!("No progress for {quiet}m — may be stuck") } else { "The same call keeps failing — may be stuck".to_string() };
+        tile(&d.p, tile_r, super::theme::WARN, LucideIcon::TriangleAlert, 0.0);
+        runs(&d.p, text_pos, &[(&what, font(size, true), super::theme::WARN)], max);
     } else if let Some(act) = live.now_act() {
         let (color, glyph, _) = kind(&act.cat);
         let glow = if act.is_live && d.m.enabled && d.m.fx.pulse { (d.m.now * 4.0).sin() * 0.5 + 0.5 } else { 0.0 };
         tile(&d.p, tile_r, color, glyph, glow);
         let target = format!("  {}", act.target);
-        runs(&d.p, text_pos, &[(&act.verb, font(size, true), color), (&target, font(size, false), d.t.fg)], max);
+        // How long the live call has run, once it's long enough to wonder about.
+        let secs = if act.is_live { crate::data::model::now_ms().saturating_sub(act.at) / 1000 } else { 0 };
+        let took = if secs >= 3 { format!("  ·  {}", duration(secs * 1000)) } else { String::new() };
+        runs(&d.p, text_pos, &[(&act.verb, font(size, true), color), (&target, font(size, false), d.t.fg), (&took, font(size - 0.5, false), d.t.muted_fg)], max);
     } else if live.is_working {
         tile(&d.p, tile_r, d.accent, LucideIcon::Sparkles, 0.0);
         runs(&d.p, text_pos, &[("Thinking", font(size, true), d.accent)], max);
@@ -493,6 +502,7 @@ fn component(d: &mut Draw, c: Comp, r: Rect, v: &View, live: &Live, s: &Scale, f
         }
         Comp::Squad => super::widgets::buddy::squad(d, r, live, v.mascot),
         Comp::Now => super::widgets::extra::now(d, r, live),
+        Comp::File => super::widgets::extra::file(d, r, live),
         Comp::Timeline => super::widgets::extra::timeline(d, r, live),
         Comp::Errors => super::widgets::extra::errors(d, r, live),
         Comp::LimitForecast => super::widgets::extra::limit_forecast(d, r, &snap.limits),

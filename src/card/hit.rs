@@ -348,7 +348,7 @@ pub fn dragging() -> bool {
 fn end_drag() {
     DRAG.set(None);
     unsafe {
-        if GetCapture().0 != std::ptr::null_mut() {
+        if !GetCapture().0.is_null() {
             let _ = ReleaseCapture();
         }
     }

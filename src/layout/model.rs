@@ -157,6 +157,7 @@ pub enum Comp {
     Git,
     Waiting,
     FocusTime,
+    File,
 }
 
 impl Comp {
@@ -187,6 +188,7 @@ impl Comp {
         Comp::Errors,
         Comp::ContextForecast,
         Comp::Git,
+        Comp::File,
     ];
     pub const ANYTIME: &'static [Comp] = &[Comp::Today, Comp::Week, Comp::DayBars, Comp::Heatmap, Comp::Recent, Comp::Projects, Comp::Models, Comp::Streak, Comp::NextReset, Comp::Clock, Comp::LimitForecast, Comp::Waiting, Comp::FocusTime];
 
@@ -241,6 +243,7 @@ impl Row {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct TierLayout {
     pub header: Header,
     pub rows: Vec<Row>,
@@ -249,11 +252,6 @@ pub struct TierLayout {
     pub priority: Vec<Comp>,
 }
 
-impl Default for TierLayout {
-    fn default() -> Self {
-        Self { header: Header::default(), rows: Vec::new(), priority: Vec::new() }
-    }
-}
 
 impl TierLayout {
     pub fn new(header: Header, rows: Vec<Row>) -> Self {
@@ -400,7 +398,7 @@ pub mod presets {
     pub fn live_default() -> TierSet {
         let h = Header { now_line: false, ..Header::default() };
         set([
-            t(Header::default(), vec![one(px(4.0), MixBar)]),
+            t(Header::default(), vec![one(px(18.0), File)]),
             t(h, vec![one(px(22.0), Now), one(FILL, Plan), plain(px(34.0), &[(LimitsCompact, 1.0), (SystemMini, 1.0)])]),
             t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.5), (Agents, 1.0)]), framed(px(118.0), &[(WorkMix, 1.15), (Files, 1.0), (Limits, 1.0)])]),
             t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.4), (Squad, 1.1), (Buddy, 1.0)]), framed(px(124.0), &[(WorkMix, 1.4), (Files, 1.0), (Limits, 1.0), (System, 1.1)])]),

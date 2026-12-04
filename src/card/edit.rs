@@ -31,6 +31,8 @@ struct Drag {
 pub struct Editor {
     pub on: bool,
     pub undo: Vec<TierLayout>,
+    /// The set (live or idle) and tier the undo steps belong to.
+    pub at: Option<(bool, crate::layout::model::TierId)>,
     drag: Option<Drag>,
     tray_from: usize,
 }

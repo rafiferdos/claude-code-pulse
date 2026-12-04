@@ -140,7 +140,13 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
 
     // The headline: the question itself, or what Claude wants to do.
     let size = if compact { title_size } else { title_size * 1.08 };
-    let rows = if compact || expanded { 1 } else { 2 };
+    let rows = if compact {
+        if area.height() >= 100.0 { 2 } else { 1 }
+    } else if expanded && !question {
+        1
+    } else {
+        2
+    };
     let r = para(d, Pos2::new(area.left(), top), &headline, font(size, true), d.t.fg, area.width(), rows);
     top = r.bottom() + 4.0;
     if !sub.is_empty() && !compact {
@@ -162,9 +168,19 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
         top += 24.0;
     }
 
-    // The request itself, in a well.
+    // The request itself: every question with its choices, or the command in a well.
     let mut clipped = false;
-    if !compact && (!lines.is_empty() || !options.is_empty()) && bottom - top > 26.0 {
+    let all_questions = ask.filter(|a| details && !a.questions.is_empty());
+    if let (false, Some(a)) = (compact, all_questions) {
+        if bottom - top > 26.0 {
+            let r = Rect::from_min_max(Pos2::new(area.left(), top), Pos2::new(area.right(), bottom));
+            let (used, cut) = questions(d, r, a, color);
+            top = used + 12.0;
+            clipped = cut;
+        } else {
+            clipped = true;
+        }
+    } else if !compact && (!lines.is_empty() || !options.is_empty()) && bottom - top > 26.0 {
         let well = Rect::from_min_max(Pos2::new(area.left(), top), Pos2::new(area.right(), bottom));
         let mono = FontId::monospace(12.5);
         let line_h = 18.0;
@@ -212,6 +228,13 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     let open_label = format!("{} in {}", if question { "Answer" } else { "Open" }, source_name(s.source));
     let (open, hit_open) = button(d, Pos2::new(area.left(), ay), actions_h, "open", LucideIcon::SquareArrowOutUpRight, &open_label, Some(d.t.fg));
     let mut act = hit_open.then_some(Act::Open);
+    if compact && details && ask.is_some_and(|a| a.has_more()) {
+        // The rest of the request: the card grows to show it.
+        let (_, hit) = button(d, Pos2::new(open.right() + 8.0, ay), actions_h, "show", LucideIcon::Eye, "Show", None);
+        if hit {
+            act = Some(Act::Expand);
+        }
+    }
     if !compact {
         let (snooze, hit) = button(d, Pos2::new(open.right() + 8.0, ay), actions_h, "snooze", LucideIcon::BellOff, "Snooze 5m", None);
         if hit {
@@ -225,6 +248,62 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
         }
     }
     act
+}
+
+/// Every question as a header chip and its text, each choice as a row with a
+/// radio (pick one) or a box (pick any) and its description beneath. Returns
+/// the bottom it reached and whether anything didn't fit.
+fn questions(d: &mut Draw, r: Rect, ask: &crate::data::ask::Ask, color: Color32) -> (f32, bool) {
+    let mut y = r.top();
+    let fits = |y: f32, h: f32| y + h <= r.bottom();
+    for (qi, q) in ask.questions.iter().enumerate() {
+        if !fits(y, 20.0) {
+            return (y, true);
+        }
+        let mut x = r.left();
+        if !q.header.is_empty() {
+            x = super::badge(&d.p, Pos2::new(x, y + 9.0), &q.header, d.t.fg, d.t.muted).right() + 8.0;
+        }
+        let hint = if q.multi { "Pick any" } else { "Pick one" };
+        if qi == 0 {
+            // The first question is the headline already.
+            label(&d.p, x, y + 9.0, hint, font(11.5, false), d.t.muted_fg, r.right() - x);
+            y += 22.0;
+        } else {
+            let t = para(d, Pos2::new(x, y + 1.0), &q.text, font(13.0, true), d.t.fg, r.right() - x, 2);
+            y = t.bottom().max(y + 18.0) + 4.0;
+        }
+        for (i, c) in q.options.iter().enumerate() {
+            let desc_h = if c.desc.is_empty() { 0.0 } else { 16.0 };
+            if !fits(y, 20.0 + desc_h) {
+                return (y, true);
+            }
+            let mid = y + 10.0;
+            let num = text(&d.p, Pos2::new(r.left() + 4.0, mid), Align2::LEFT_CENTER, &format!("{}", i + 1), font(12.0, true), color);
+            let mark = Pos2::new(num.right() + 12.0, mid);
+            if q.multi {
+                d.p.rect_stroke(Rect::from_center_size(mark, Vec2::splat(10.0)), CornerRadius::same(2), Stroke::new(1.3, d.t.muted_fg), eframe::egui::StrokeKind::Inside);
+            } else {
+                d.p.circle_stroke(mark, 5.0, Stroke::new(1.3, d.t.muted_fg));
+            }
+            let lx = mark.x + 12.0;
+            label(&d.p, lx, mid, &c.label, font(13.0, true), d.t.fg, r.right() - lx);
+            y += 21.0;
+            if !c.desc.is_empty() {
+                let t = para(d, Pos2::new(lx, y - 3.0), &c.desc, font(11.5, false), d.t.muted_fg, r.right() - lx, 2);
+                y = t.bottom() + 3.0;
+            }
+        }
+        y += 8.0;
+    }
+    (y, false)
+}
+
+/// Points of height the page needs to show `s`'s whole request at `width`;
+/// `None` when there's nothing past the headline.
+pub fn wanted_height(s: &Session, width: f32) -> Option<f32> {
+    let ask = s.ask.as_ref().filter(|a| a.has_more())?;
+    Some(crate::data::ask::fit_height(ask, width))
 }
 
 /// A quiet footer: the plan step and the last thing Claude did before asking.

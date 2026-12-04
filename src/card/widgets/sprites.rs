@@ -189,7 +189,7 @@ pub fn draw(p: &Painter, who: Mascot, action: Action, feet: Pos2, px: f32, color
             cell(9.0, 7.0, 5.0, 1.0, hex(0x9CA3AF));
             cell(12.5, 4.0, 1.0, 3.0, hex(0x6B7280));
             cell(13.0, 4.5, 0.5, 2.0, hex(0x93C5FD));
-            let tap = (t / 0.12) as u32 % 2 == 0;
+            let tap = ((t / 0.12) as u32).is_multiple_of(2);
             cell(if tap { 9.5 } else { 10.5 }, 6.0, 1.0, 1.0, dark);
         }
         Action::Read => {

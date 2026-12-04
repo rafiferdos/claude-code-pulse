@@ -49,6 +49,27 @@ pub fn now(d: &mut Draw, r: Rect, live: &Live) {
     }
 }
 
+/// One line: the file Claude works on now, and how much it changed.
+pub fn file(d: &mut Draw, r: Rect, live: &Live) {
+    let y = r.top() + r.height().min(20.0) / 2.0;
+    let Some((name, verb, edits, running)) = live.focus_file() else {
+        icon(&d.p, Pos2::new(r.left() + 7.0, y), LucideIcon::FileCode, 13.0, d.t.muted_fg);
+        label(&d.p, r.left() + 20.0, y, "No files touched yet", font(12.0, false), d.t.muted_fg, r.width() - 20.0);
+        return;
+    };
+    let edited = edits > 0;
+    let (color, _, _) = kind(if edited { "edit" } else { "read" });
+    let state = match (running, edited) {
+        (true, _) => format!("  {}", verb.to_lowercase()),
+        (false, true) => format!("  {edits} edit{}", if edits == 1 { "" } else { "s" }),
+        (false, false) => "  read".to_string(),
+    };
+    let others = live.changed().iter().filter(|(f, _)| f != name).count();
+    let more = if others > 0 { format!("  +{others} more") } else { String::new() };
+    icon(&d.p, Pos2::new(r.left() + 7.0, y), if edited { LucideIcon::FilePen } else { LucideIcon::FileCode }, 13.0, color);
+    runs(&d.p, Pos2::new(r.left() + 20.0, y - 8.0), &[(name, font(12.5, true), d.t.fg), (&state, font(12.0, false), if running { color } else { d.t.muted_fg }), (&more, font(11.5, false), d.t.muted_fg)], r.width() - 20.0);
+}
+
 /// Tool calls over the last ten minutes: one lane per kind, a bar per call.
 pub fn timeline(d: &mut Draw, r: Rect, live: &Live) {
     let now = now_ms();

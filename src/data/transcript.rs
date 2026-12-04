@@ -23,7 +23,7 @@ pub fn describe(tool: &str, a: &Value) -> (&'static str, String, String) {
         let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
         if t.chars().count() > n { format!("{}…", t.chars().take(n - 1).collect::<String>()) } else { t }
     };
-    let host = |u: &str| u.split("://").last().unwrap_or("").split('/').next().unwrap_or("").to_string();
+    let host = super::ask::host;
     let quoted = |t: &str, n: usize| format!("\u{201c}{}\u{201d}", cut(t, n));
     let (cat, verb, target) = match tool {
         "Read" => ("read", "Reading", base_name(s("file_path"))),
@@ -113,7 +113,7 @@ pub struct State {
     agent_ids: HashMap<String, usize>,
     task_ids: Vec<usize>,
     /// The newest tool call still waiting for its result, as a safe summary.
-    pending_ask: Option<(String, super::ask::Ask)>,
+    pending_ask: Option<(String, super::ask::Ask, u64)>,
 }
 
 impl State {
@@ -214,6 +214,13 @@ impl State {
         let text = content.as_str().map(str::to_string).or_else(|| {
             content.as_array().map(|b| b.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(" "))
         });
+        // "[Request interrupted by user]" ends the turn; no turn_duration follows it.
+        if text.as_deref().is_some_and(|t| t.trim_start().starts_with("[Request interrupted")) {
+            if self.open_turn {
+                self.end_turn(at);
+            }
+            return;
+        }
         let command = text.as_deref().is_some_and(|t| t.trim_start().starts_with("<local-command") || t.trim_start().starts_with("<command-"));
         let prompt = v.get("promptSource").is_some() || (!meta && !command && text.is_some_and(|t| !t.trim().is_empty()));
         if prompt && !meta {
@@ -259,7 +266,7 @@ impl State {
 
     fn start_tool(&mut self, name: &str, id: String, input: &Value, at: u64) {
         self.open_turn = true;
-        self.pending_ask = Some((id.clone(), super::ask::summarize(name, input)));
+        self.pending_ask = Some((id.clone(), super::ask::summarize(name, input), at));
         self.plan_update(name, input);
         let (cat, verb, target) = describe(name, input);
         if cat == "plan" {
@@ -291,7 +298,7 @@ impl State {
     }
 
     fn finish_tool(&mut self, id: &str, at: u64, is_error: bool, result: Option<&Value>) {
-        if self.pending_ask.as_ref().is_some_and(|(p, _)| p == id) {
+        if self.pending_ask.as_ref().is_some_and(|(p, _, _)| p == id) {
             self.pending_ask = None;
         }
         if let Some(&index) = self.agent_ids.get(id) {
@@ -384,7 +391,16 @@ impl State {
     /// What the newest unanswered tool call wants. Only meaningful when
     /// another source already says the session waits for the person.
     pub fn pending_ask(&self) -> Option<&super::ask::Ask> {
-        self.pending_ask.as_ref().map(|(_, a)| a)
+        self.pending_ask.as_ref().map(|(_, a, _)| a)
+    }
+
+    /// An unanswered question or plan approval, with when it was asked. These
+    /// tools always wait for the person; an unanswered Bash may just be slow.
+    pub fn blocking_ask(&self) -> Option<(&super::ask::Ask, u64)> {
+        self.pending_ask
+            .as_ref()
+            .filter(|(_, a, _)| self.open_turn && matches!(a.tool.as_str(), "AskUserQuestion" | "ExitPlanMode"))
+            .map(|(_, a, at)| (a, *at))
     }
 
     pub fn context_window(&self) -> u64 {
@@ -546,6 +562,19 @@ mod tests {
         assert_eq!(live.started_at, iso_ms("2026-12-04T10:00:00.000Z").unwrap());
         assert!(s.open_turn);
         assert!(!format!("{live:?}").contains("secret"), "prompts are never kept");
+    }
+
+    #[test]
+    fn questions_block_but_slow_commands_do_not() {
+        let ask = r#"{"type":"assistant","timestamp":"2026-12-04T10:00:02.000Z","message":{"id":"m1","content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which DB?","options":[{"label":"Postgres"},{"label":"SQLite"}]}]}}]}}"#;
+        let mut s = feed(&[PROMPT, ask]);
+        let (a, at) = s.blocking_ask().expect("an unanswered question waits for you");
+        assert_eq!((a.headline.as_str(), at), ("Which DB?", iso_ms("2026-12-04T10:00:02.000Z").unwrap()));
+        s.apply(r#"{"type":"user","timestamp":"2026-12-04T10:00:09.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"Postgres"}]}}"#);
+        assert!(s.blocking_ask().is_none(), "answered");
+        let bash = r#"{"type":"assistant","timestamp":"2026-12-04T10:00:02.000Z","message":{"id":"m2","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cargo build"}}]}}"#;
+        let s = feed(&[PROMPT, bash]);
+        assert!(s.pending_ask().is_some() && s.blocking_ask().is_none(), "a slow command is not a question");
     }
 
     #[test]

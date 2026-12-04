@@ -230,12 +230,17 @@ impl Worker {
                     .map(tidy)
                     .unwrap_or_default();
                 let hook = self.hooks.get(&entry.session_id).filter(|e| e.updated_ms + 2_000 >= last.min(now));
+                // A question or plan approval Claude is waiting on, from the transcript.
+                let blocking = state.and_then(|s| s.blocking_ask()).filter(|(_, at)| now.saturating_sub(*at) >= 1_000);
+                // The turn ended on a failure (not one it retried past), recently.
+                let failed_last = live.log.iter().rev().find(|a| !a.is_live).is_some_and(|a| a.is_error);
                 let (status, detail) = match hook {
                     Some(e) if e.status.needs_you() => (e.status, e.detail.clone()),
+                    _ if blocking.is_some() => (Status::Waiting, blocking.map(|(a, _)| a.headline.clone()).unwrap_or_default()),
                     _ if working => (Status::Working, String::new()),
                     _ => match desk.and_then(|d| d.needs_action()) {
                         Some(ask) if !working => (Status::Waiting, tidy(&ask)),
-                        _ if live.errors > 0 && live.ended_at > 0 && !live.all_done() => (Status::Error, live.last_error.clone()),
+                        _ if failed_last && live.ended_at > 0 && !live.all_done() && now.saturating_sub(live.ended_at) < 30 * 60 * 1000 => (Status::Error, live.last_error.clone()),
                         _ if live.ended_at > 0 && now.saturating_sub(live.ended_at) < 30 * 60 * 1000 => (Status::Finished, String::new()),
                         _ => (Status::Idle, String::new()),
                     },
@@ -247,8 +252,13 @@ impl Worker {
                 // Only a source that says the session waits may attach what it waits for:
                 // an unanswered tool call alone may just be a slow one.
                 let (ask, waiting_since) = if status.needs_you() {
-                    let ask = hook.and_then(|e| e.ask.clone()).or_else(|| state.and_then(|s| s.pending_ask().cloned()));
-                    (ask, hook.map_or(last, |e| e.updated_ms))
+                    let ask = hook.filter(|e| e.status.needs_you()).and_then(|e| e.ask.clone()).or_else(|| state.and_then(|s| s.pending_ask().cloned()));
+                    let since = match (hook.filter(|e| e.status.needs_you()), blocking) {
+                        (Some(e), _) => e.updated_ms,
+                        (None, Some((_, at))) => at,
+                        _ => last,
+                    };
+                    (ask, since)
                 } else {
                     (None, 0)
                 };

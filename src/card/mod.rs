@@ -64,12 +64,22 @@ mod menu {
     pub const LAYOUT_WINDOW: u32 = 17;
     pub const CALM: u32 = 18;
     pub const FOCUS: u32 = 19;
-    pub const COPY_RESUME: u32 = 21;
-    pub const OPEN_FOLDER: u32 = 22;
+    pub const COPY_RESUME: u32 = 50;
+    pub const OPEN_FOLDER: u32 = 51;
     pub const SKIN: u32 = 60; // + index
     pub const MODE: u32 = 20; // + index
     pub const STYLE: u32 = 30; // + index
     pub const MOTION: u32 = 40; // + index
+}
+
+/// A size the card took for a while to show a whole request.
+struct Grown {
+    /// Where it was and how big, to go back to.
+    from: [i32; 4],
+    /// Where it went.
+    to: [i32; 4],
+    /// The session and request it grew for; a new one sizes again.
+    key: (String, crate::data::ask::Ask),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -228,6 +238,10 @@ pub struct CardApp {
     cheer: Option<(String, f32)>,
     /// The attention page gives the request all the room.
     expanded: bool,
+    /// The card grew to show a whole request; it goes back to `from` after.
+    grown: Option<Grown>,
+    /// A request already found to fit without growing.
+    fits: Option<((String, crate::data::ask::Ask), [i32; 2])>,
     editor: edit::Editor,
     hover_since: Option<Instant>,
     last_activity: Instant,
@@ -269,6 +283,8 @@ impl CardApp {
             done_before: HashMap::new(),
             cheer: None,
             expanded: false,
+            grown: None,
+            fits: None,
             editor: edit::Editor::default(),
             hover_since: None,
             last_activity: Instant::now(),
@@ -595,6 +611,10 @@ impl CardApp {
         let Some(hwnd) = self.hwnd else { return };
         let Some(home) = self.home else { return };
         let Some(rect) = crate::win::window_rect(hwnd) else { return };
+        // Grown for a request: that size is not a new home.
+        if self.grown.is_some() {
+            return;
+        }
         let moved_by_someone = self.placed.is_some_and(|p| p != [rect[0], rect[1]]);
         if dragging || moved_by_someone || [rect[2], rect[3]] != [home[2], home[3]] {
             self.placed = Some([rect[0], rect[1]]);
@@ -623,6 +643,65 @@ impl CardApp {
         }
         self.placed = Some(to);
         self.glide = if settled { None } else { Some(next) };
+    }
+
+    /// Grows the card to show a whole request (asked with Show, or a question
+    /// with choices), and puts it back once nothing waits on the person.
+    fn fit_request(&mut self, snap: &Snapshot, editing: bool, dots: bool) {
+        let Some(hwnd) = self.hwnd else { return };
+        let session = self.current_session_id().and_then(|id| snap.sessions.iter().find(|s| s.id == id));
+        let waiting = session.filter(|s| s.needs_you() && !editing && self.config.smart.attention_view && self.config.smart.show_details && !self.pager.snoozed(&s.id));
+        if waiting.is_none() {
+            self.expanded = false;
+        }
+        let choices = |s: &&crate::data::model::Session| s.ask.as_ref().is_some_and(|a| a.questions.iter().map(|q| q.options.len()).sum::<usize>() >= 2 || a.questions.len() >= 2);
+        let wanted = waiting.filter(|s| self.expanded || (self.config.smart.grow_to_fit && choices(s)));
+        let Some(sess) = wanted else {
+            self.fits = None;
+            if let Some(g) = self.grown.take() {
+                // Back to the old size; a drag while grown keeps its offset.
+                let now = crate::win::window_rect(hwnd).unwrap_or(g.to);
+                let to = [g.from[0] + now[0] - g.to[0], g.from[1] + now[1] - g.to[1], g.from[2], g.from[3]];
+                unsafe {
+                    let _ = SetWindowPos(hwnd, None, to[0], to[1], to[2], to[3], SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                self.placed = Some([to[0], to[1]]);
+                self.glide = None;
+            }
+            return;
+        };
+        let key = (sess.id.clone(), sess.ask.clone().unwrap_or_default());
+        let Some(now) = crate::win::window_rect(hwnd) else { return };
+        if self.grown.as_ref().is_some_and(|g| g.key == key) || (self.grown.is_none() && self.fits.as_ref() == Some(&(key.clone(), [now[2], now[3]]))) {
+            return;
+        }
+        let from = self.grown.as_ref().map_or(now, |g| g.from);
+        let zoom = self.zoom();
+        // Sized once for the grown (roomier) page, so the new tier can't change the answer.
+        let width = (from[2] as f32 / zoom).max(460.0);
+        let inner = width - 32.0 - if width - 32.0 > 520.0 { 130.0 } else { 0.0 };
+        let Some(need) = crate::card::widgets::attention::wanted_height(sess, inner) else { return };
+        let strip = if snap.attention().is_some_and(|a| a.id != sess.id) { 38.0 } else { 0.0 };
+        let need = need + strip + if dots { 10.0 } else { 0.0 };
+        let work = crate::win::monitor_work(hwnd);
+        let max_h = (work.bottom - work.top) as f32 * 0.85 / zoom;
+        let height = need.min(max_h).max(from[3] as f32 / zoom);
+        let size = [(width * zoom).round() as i32, (height * zoom).round() as i32];
+        if size[0] <= from[2] && size[1] <= from[3] {
+            // Already big enough; nothing to undo later.
+            match &mut self.grown {
+                Some(g) => g.key = key,
+                None => self.fits = Some((key, [now[2], now[3]])),
+            }
+            return;
+        }
+        let to = smart::grow_rect(from, size, work);
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, to[0], to[1], to[2], to[3], SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        self.placed = Some([to[0], to[1]]);
+        self.glide = None;
+        self.grown = Some(Grown { from, to, key });
     }
 
     fn keep_anchor(&mut self) {
@@ -690,7 +769,10 @@ impl eframe::App for CardApp {
         if changed {
             self.pager.update(&self.feed.snap.clone(), self.config.smart.follow, self.config.smart.jump);
         }
-        self.pager.rotate(&self.feed.snap);
+        // Two waiting sessions would resize a grown card every few seconds.
+        if self.grown.is_none() {
+            self.pager.rotate(&self.feed.snap);
+        }
         hit::MENU.lock().map(|mut m| *m = self.menu_items()).ok();
         for cmd in hit::take() {
             self.last_activity = Instant::now();
@@ -790,6 +872,11 @@ impl eframe::App for CardApp {
             _ => set.get(tier).clone(),
         };
         let editing = self.editor.on && self.pager.current != Page::Overview;
+        // Undo steps belong to one tier; resizing into another starts afresh.
+        if editing && self.editor.at != Some((live_set, tier)) {
+            self.editor.undo.clear();
+            self.editor.at = Some((live_set, tier));
+        }
         let (edit_top, edit_bottom) = edit::Editor::insets();
         let bottom_reserve = if editing { edit_bottom } else if list.len() > 1 { 10.0 } else { 0.0 };
 
@@ -924,8 +1011,11 @@ impl eframe::App for CardApp {
                 }
                 A::Layout => self.toggle_editing(),
                 A::Resize => {
+                    // Resized while grown: measure from the size it grew from, never the grown one.
+                    let from = self.grown.take().map(|g| g.from);
+                    self.fits = None;
                     let size = if tier >= TierId::Medium { COMPACT_SIZE } else { EXPANDED_SIZE };
-                    if let Some([x, y, w, h]) = self.hwnd.and_then(crate::win::window_rect) {
+                    if let Some([x, y, w, h]) = from.or_else(|| self.hwnd.and_then(crate::win::window_rect)) {
                         self.anchor = Some(([x + w, y + h], 3));
                     }
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::from(size)));
@@ -933,6 +1023,11 @@ impl eframe::App for CardApp {
                 A::Open => self.open_current(),
                 A::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
+        }
+
+        // Not while a resize settles: its corner would take a grown size as home.
+        if self.anchor.is_none() {
+            self.fit_request(&snap, editing, list.len() > 1);
         }
 
         let working = snap.any_working();

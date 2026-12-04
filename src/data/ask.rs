@@ -17,6 +17,54 @@ pub struct Ask {
     pub lines: Vec<String>,
     /// Answers to pick from, for questions.
     pub options: Vec<String>,
+    /// Every question with its choices, for AskUserQuestion.
+    pub questions: Vec<Question>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Question {
+    /// The short chip label ("Database").
+    pub header: String,
+    pub text: String,
+    /// More than one answer may be picked.
+    pub multi: bool,
+    pub options: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub label: String,
+    pub desc: String,
+}
+
+impl Ask {
+    /// Something to show beyond the headline.
+    pub fn has_more(&self) -> bool {
+        !self.lines.is_empty() || !self.options.is_empty() || !self.questions.is_empty()
+    }
+}
+
+/// Points of height the attention page needs to show all of `ask` at `width`:
+/// kicker, headline, every question and choice, the action row and padding.
+/// Text width is estimated per character so this stays pure.
+pub fn fit_height(ask: &Ask, width: f32) -> f32 {
+    let rows = |text: &str, px: f32| ((text.chars().count() as f32 * px) / width.max(120.0)).ceil().clamp(1.0, 3.0);
+    let mut h = 24.0 + 2.0 * 26.0 + 8.0; // kicker, a two-row headline, gap
+    if ask.questions.is_empty() {
+        h += 16.0 + ask.lines.len() as f32 * 18.0 + if ask.options.is_empty() { 0.0 } else { 30.0 };
+    } else {
+        for (i, q) in ask.questions.iter().enumerate() {
+            // The first question is the headline already; later ones get their own text.
+            h += if i == 0 { 20.0 } else { 20.0 + rows(&q.text, 7.5) * 18.0 };
+            for c in &q.options {
+                h += 22.0 + if c.desc.is_empty() { 0.0 } else { rows(&c.desc, 6.5) * 16.0 };
+            }
+            h += 8.0;
+        }
+    }
+    h + 12.0 + 36.0 + 2.0 * 16.0 // gap, actions, padding
 }
 
 const SECRET_WORDS: [&str; 7] = ["token", "key", "secret", "password", "passwd", "bearer", "authorization"];
@@ -36,27 +84,88 @@ fn looks_random(word: &str) -> bool {
 pub fn mask(line: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut hide_next = false;
+    // A hidden value that opened a quote stays hidden until the quote closes.
+    let mut open_quote: Option<char> = None;
+    let opens = |v: &str| v.chars().next().filter(|c| matches!(c, '"' | '\'')).filter(|q| v.len() == 1 || !v[1..].contains(*q));
     for word in tidy(line).split(' ') {
-        if hide_next && !word.is_empty() {
-            out.push("•••".into());
-            hide_next = false;
+        if let Some(q) = open_quote {
+            if word.contains(q) {
+                open_quote = None;
+            }
             continue;
         }
-        if let Some((k, _)) = word.split_once(['=', ':']).filter(|(k, v)| secret_key(k) && !v.is_empty()) {
+        if hide_next && !word.is_empty() && word != "=" {
+            out.push("•••".into());
+            open_quote = opens(word);
+            // `Authorization: Bearer abc`: the scheme is not the secret, the next word is.
+            hide_next = matches!(word.trim_matches(['"', '\'']).to_ascii_lowercase().as_str(), "bearer" | "basic" | "token");
+            continue;
+        }
+        if word == "=" && hide_next {
+            out.push(word.to_string());
+            continue;
+        }
+        // `?id=1&api_key=abc`, `--header=X-Api-Key:abc`: secrets inside a word's parameters.
+        if let Some(masked) = mask_params(word) {
+            out.push(masked);
+            continue;
+        }
+        // `KEY=value` splits at `=`, `key: value` at `:`; `$env:API_KEY=value` keeps its `$env:`.
+        let split = if word.contains('=') { word.split_once('=') } else { word.split_once(':') };
+        if let Some((k, v)) = split.filter(|(k, v)| secret_key(k) && !v.is_empty()) {
             let sep = &word[k.len()..k.len() + 1];
             out.push(format!("{k}{sep}•••"));
+            open_quote = opens(v);
             continue;
         }
         if looks_random(word) {
             out.push("•••".into());
             continue;
         }
-        // `--token abc`, `Bearer abc`, `-p secret`: hide the word after.
+        // `--token abc`, `Bearer abc`, `$env:GITHUB_TOKEN = abc`: hide the word after.
         let bare = word.trim_start_matches('-').trim_end_matches([':', '=']);
-        hide_next = !bare.is_empty() && secret_key(bare) && (word.starts_with('-') || word.ends_with(':') || bare.eq_ignore_ascii_case("bearer"));
+        let env = word.starts_with('$') || (bare.len() > 2 && bare.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'));
+        hide_next = !bare.is_empty() && secret_key(bare) && (word.starts_with('-') || word.ends_with(':') || bare.eq_ignore_ascii_case("bearer") || env);
         out.push(word.to_string());
     }
     out.join(" ")
+}
+
+/// `word` with each secret `name=value` (or `name:value`) among its `?&;,`
+/// separated parts masked; `None` when there's nothing to mask past the first part.
+fn mask_params(word: &str) -> Option<String> {
+    let mut changed = false;
+    let mut out = String::new();
+    for (i, part) in word.split_inclusive(['&', '?', ';', ',']).enumerate() {
+        let body = part.trim_end_matches(['&', '?', ';', ',']);
+        let tail = &part[body.len()..];
+        let hidden = body.split_once('=').and_then(|(k, v)| {
+            if v.is_empty() {
+                None
+            } else if i > 0 && secret_key(k) {
+                Some(format!("{k}=•••"))
+            } else {
+                // `--header=X-Api-Key:abc`
+                v.split_once(':').filter(|(n, val)| secret_key(n) && !val.is_empty()).map(|(n, _)| format!("{k}={n}:•••"))
+            }
+        });
+        match hidden {
+            Some(h) => {
+                changed = true;
+                out.push_str(&h);
+            }
+            None => out.push_str(body),
+        }
+        out.push_str(tail);
+    }
+    changed.then_some(out)
+}
+
+/// The host of a URL, without credentials, port path or query.
+pub fn host(url: &str) -> String {
+    let rest = url.split("://").last().unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.rsplit('@').next().unwrap_or("").to_string()
 }
 
 fn cut(text: &str, n: usize) -> String {
@@ -121,8 +230,7 @@ pub fn summarize(tool: &str, input: &Value) -> Ask {
         "NotebookEdit" => ask.headline = format!("Edit {}", base_name(s("notebook_path"))),
         "Read" => ask.headline = format!("Read {}", base_name(s("file_path"))),
         "WebFetch" => {
-            let host = s("url").split("://").last().unwrap_or("").split('/').next().unwrap_or("");
-            ask.headline = format!("Fetch {host}");
+            ask.headline = format!("Fetch {}", host(s("url")));
         }
         "WebSearch" => {
             ask.headline = "Search the web".into();
@@ -139,6 +247,18 @@ pub fn summarize(tool: &str, input: &Value) -> Ask {
             ask.headline = cut(&mask(first["question"].as_str().unwrap_or("Claude has a question")), 160);
             ask.options = first["options"].as_array().map_or(Vec::new(), |o| o.iter().filter_map(|x| x["label"].as_str()).map(|l| cut(&mask(l), 40)).take(6).collect());
             ask.lines = questions.iter().skip(1).filter_map(|q| q["question"].as_str()).map(|q| cut(&mask(q), 120)).take(2).collect();
+            ask.questions = questions
+                .iter()
+                .take(4)
+                .map(|q| Question {
+                    header: cut(&mask(q["header"].as_str().unwrap_or("")), 24),
+                    text: cut(&mask(q["question"].as_str().unwrap_or("")), 160),
+                    multi: q["multiSelect"].as_bool().unwrap_or(false),
+                    options: q["options"].as_array().map_or(Vec::new(), |o| {
+                        o.iter().take(6).map(|x| Choice { label: cut(&mask(x["label"].as_str().unwrap_or("")), 48), desc: cut(&mask(x["description"].as_str().unwrap_or("")), 90) }).collect()
+                    }),
+                })
+                .collect();
         }
         "ExitPlanMode" => {
             ask.headline = "Approve the plan?".into();
@@ -178,6 +298,16 @@ mod tests {
         assert_eq!(mask("cat C:\\Users\\me\\proj\\main.rs"), "cat main.rs");
         assert_eq!(mask("Bearer abc.def"), "Bearer •••");
         assert_eq!(mask("cargo test --release"), "cargo test --release");
+        assert_eq!(mask("curl -H \"Authorization: Bearer abc.def\" x"), "curl -H \"Authorization: ••• ••• x");
+        assert_eq!(mask("$env:API_KEY=\"abc\"; run"), "$env:API_KEY=••• run");
+        assert_eq!(mask("$env:GITHUB_TOKEN = \"abc\""), "$env:GITHUB_TOKEN = •••");
+        assert_eq!(mask("app --password \"my secret pass\" go"), "app --password ••• go");
+        assert_eq!(mask("API_KEY=\"a b c\" npm start"), "API_KEY=••• npm start");
+        assert_eq!(host("https://user:pw@api.x.com:443/v1?key=abc"), "api.x.com:443");
+        assert_eq!(mask("curl \"https://api.x.com/v1?id=1&api_key=S3CRET\""), "curl \"https://api.x.com/v1?id=1&api_key=•••");
+        assert_eq!(mask("curl --header=X-Api-Key:abc url"), "curl --header=X-Api-Key:••• url");
+        assert_eq!(mask("go run . -n=3"), "go run . -n=3");
+        assert_eq!(host("https://api.x.com?key=abc"), "api.x.com");
     }
 
     #[test]
@@ -195,6 +325,18 @@ mod tests {
         let m = summarize("mcp__claude_ai_Gmail__send_message", &json!({"to": "a@b.c", "api_key": "zzz"}));
         assert_eq!(m.headline, "send message (Gmail)");
         assert!(m.lines.contains(&"api_key: •••".to_string()));
+
+        let m = summarize("AskUserQuestion", &json!({"questions": [
+            {"header": "DB", "question": "Which DB?", "multiSelect": false, "options": [{"label": "Postgres", "description": "token=abc123"}, {"label": "SQLite"}]},
+            {"header": "Extras", "question": "Which extras?", "multiSelect": true, "options": [{"label": "Auth"}, {"label": "Cache"}, {"label": "Queue"}]}]}));
+        assert_eq!(m.questions.len(), 2);
+        assert!(!m.questions[0].multi && m.questions[1].multi);
+        assert_eq!(m.questions[0].options[0].desc, "token=•••");
+        assert_eq!(m.questions[1].options.len(), 3);
+        let one = fit_height(&q, 400.0);
+        assert!(fit_height(&m, 400.0) > one + 100.0, "more questions need more room");
+        assert_eq!(fit_height(&m, 400.0), fit_height(&m.clone(), 400.0));
+        assert!(m.has_more() && !Ask::default().has_more());
 
         let p = summarize("ExitPlanMode", &json!({"plan": "intro\n# Ship v2\nmore"}));
         assert_eq!(p.lines, vec!["Ship v2"]);
