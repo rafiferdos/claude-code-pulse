@@ -27,6 +27,12 @@ fn main() {
         data::hooks::run_hook();
         return;
     }
+    // Same as Settings › Data sources › Add/Remove (backs up settings.json first).
+    for (flag, on) in [("--add-hook", true), ("--remove-hook", false)] {
+        if args.iter().any(|a| a == flag) {
+            std::process::exit(if data::hooks::set_installed(on).is_ok() { 0 } else { 1 });
+        }
+    }
     if card::handle_cli_mode(&args) {
         return;
     }
