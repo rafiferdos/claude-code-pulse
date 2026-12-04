@@ -3,7 +3,7 @@
 use eframe::egui::{Pos2, Rect, Vec2};
 
 use super::catalog::info;
-use super::model::{Height, Row};
+use super::model::{Comp, Height, Row};
 
 /// Extra height a framed cell needs for its heading and padding.
 pub const FRAME: f32 = 34.0;
@@ -19,10 +19,16 @@ fn wanted(row: &Row) -> (f32, f32) {
     (natural, min)
 }
 
+/// A row's importance: that of its most important item (0 = most).
+fn row_rank(row: &Row, rank: &dyn Fn(Comp) -> usize) -> usize {
+    row.cells.iter().flat_map(|c| c.items.iter()).map(|c| rank(*c)).min().unwrap_or(usize::MAX)
+}
+
 /// Rects for each row that fits, top to bottom, with `gap` between them.
-/// Fixed and auto rows go first; rows that don't fit are dropped from the
-/// bottom up; fill rows share what's left by weight.
-pub fn rows(area: Rect, rows: &[Row], gap: f32) -> Vec<(usize, Rect)> {
+/// When they don't all fit, the least important row goes first (`rank`,
+/// 0 = most important; ties go from the bottom); fill rows share what's
+/// left by weight.
+pub fn rows(area: Rect, rows: &[Row], gap: f32, rank: &dyn Fn(Comp) -> usize) -> Vec<(usize, Rect)> {
     let mut keep: Vec<(usize, f32, f32)> = Vec::new(); // (index, fixed height or 0, fill weight)
     for (i, row) in rows.iter().enumerate() {
         if row.cells.is_empty() {
@@ -47,8 +53,8 @@ pub fn rows(area: Rect, rows: &[Row], gap: f32) -> Vec<(usize, Rect)> {
         if keep.is_empty() {
             break;
         }
-        // Fixed rows give way first, from the bottom (footers before lists).
-        let victim = keep.iter().rposition(|k| k.2 == 0.0).unwrap_or(keep.len() - 1);
+        let worst = keep.iter().map(|k| row_rank(&rows[k.0], rank)).max().unwrap_or(0);
+        let victim = keep.iter().rposition(|k| row_rank(&rows[k.0], rank) == worst).unwrap_or(keep.len() - 1);
         keep.remove(victim);
     }
     let gaps = gap * keep.len().saturating_sub(1) as f32;
@@ -82,16 +88,28 @@ pub fn columns(rect: Rect, weights: &[f32], gap: f32) -> Vec<Rect> {
         .collect()
 }
 
-/// Splits `rect` into `n` equal stacked parts.
-pub fn stack(rect: Rect, mins: &[f32], gap: f32) -> Vec<(usize, Rect)> {
-    // Items that can't all get their minimum lose the last ones first.
-    let mut n = mins.len();
-    while n > 1 && mins[..n].iter().sum::<f32>() + gap * (n - 1) as f32 > rect.height() {
-        n -= 1;
+/// Splits `rect` into equal stacked parts. Items that can't all get their
+/// minimum lose the least important first (`ranks`, 0 = most important).
+pub fn stack(rect: Rect, mins: &[f32], ranks: &[usize], gap: f32) -> Vec<(usize, Rect)> {
+    let mut keep: Vec<usize> = (0..mins.len()).collect();
+    while keep.len() > 1 && keep.iter().map(|&i| mins[i]).sum::<f32>() + gap * (keep.len() - 1) as f32 > rect.height() {
+        let worst = keep.iter().enumerate().max_by_key(|(_, &i)| (ranks.get(i).copied().unwrap_or(i), i)).map(|(k, _)| k).unwrap_or(0);
+        keep.remove(worst);
     }
-    let n = n.max(1).min(mins.len().max(1));
+    let n = keep.len().max(1);
     let h = (rect.height() - gap * (n - 1) as f32) / n as f32;
-    (0..n).map(|i| (i, Rect::from_min_size(Pos2::new(rect.left(), rect.top() + i as f32 * (h + gap)), Vec2::new(rect.width(), h)))).collect()
+    keep.iter().enumerate().map(|(k, &i)| (i, Rect::from_min_size(Pos2::new(rect.left(), rect.top() + k as f32 * (h + gap)), Vec2::new(rect.width(), h)))).collect()
+}
+
+/// Which cells of a row keep their place when it's too narrow for all of
+/// them: the least important go first. Returns kept indices in order.
+pub fn fit_columns(width: f32, mins: &[f32], ranks: &[usize], gap: f32) -> Vec<usize> {
+    let mut keep: Vec<usize> = (0..mins.len()).collect();
+    while keep.len() > 1 && keep.iter().map(|&i| mins[i]).sum::<f32>() + gap * (keep.len() - 1) as f32 > width {
+        let worst = keep.iter().enumerate().max_by_key(|(_, &i)| (ranks.get(i).copied().unwrap_or(i), i)).map(|(k, _)| k).unwrap_or(0);
+        keep.remove(worst);
+    }
+    keep
 }
 
 /// Takes `h` off the top of `rect` (and the gap after it), if it fits.
@@ -115,8 +133,9 @@ mod tests {
 
     #[test]
     fn stacked_items_that_dont_fit_are_dropped_last_first() {
-        assert_eq!(stack(r(200.0, 105.0), &[74.0, 58.0], 8.0).len(), 1);
-        let both = stack(r(200.0, 200.0), &[74.0, 58.0], 8.0);
+        assert_eq!(stack(r(200.0, 105.0), &[74.0, 58.0], &[0, 1], 8.0).len(), 1);
+        assert_eq!(stack(r(200.0, 105.0), &[74.0, 58.0], &[1, 0], 8.0)[0].0, 1, "the more important one stays");
+        let both = stack(r(200.0, 200.0), &[74.0, 58.0], &[0, 1], 8.0);
         assert_eq!(both.len(), 2);
         assert!(both[1].1.top() >= both[0].1.bottom());
     }
@@ -137,7 +156,8 @@ mod tests {
             for tier in crate::layout::model::TierId::ALL {
                 let [w, h] = tier.sample_size();
                 let area = r(w, h - 120.0);
-                no_overlap(&rows(area, &set.get(tier).rows, 10.0), area);
+                let t = set.get(tier);
+                no_overlap(&rows(area, &t.rows, 10.0, &|c| t.rank(c)), area);
             }
         }
     }
@@ -149,18 +169,30 @@ mod tests {
             Row::single(Height::Fill(1.0), Comp::Activity, false),
             Row::single(Height::Px(100.0), Comp::Files, true),
         ];
-        let roomy = rows(r(400.0, 300.0), &list, 10.0);
+        let order = |c: Comp| [Comp::Stats, Comp::Activity, Comp::Files].iter().position(|x| *x == c).unwrap();
+        let roomy = rows(r(400.0, 300.0), &list, 10.0, &order);
         assert_eq!(roomy.len(), 3);
         assert!((roomy[1].1.height() - (300.0 - 20.0 - 100.0 - 20.0)).abs() < 0.01);
-        let tight = rows(r(400.0, 120.0), &list, 10.0);
+        let tight = rows(r(400.0, 120.0), &list, 10.0, &order);
         assert_eq!(tight.iter().map(|x| x.0).collect::<Vec<_>>(), vec![0, 1], "the footer gives way to the list");
         no_overlap(&tight, r(400.0, 120.0));
+        // Put the footer first in priority: now the stat strip goes instead.
+        let files_first = |c: Comp| [Comp::Files, Comp::Activity, Comp::Stats].iter().position(|x| *x == c).unwrap();
+        let kept: Vec<usize> = rows(r(400.0, 150.0), &list, 10.0, &files_first).iter().map(|x| x.0).collect();
+        assert!(kept.contains(&2) && !kept.contains(&0), "priority decides what stays: {kept:?}");
+    }
+
+    #[test]
+    fn narrow_rows_keep_their_most_important_cells() {
+        assert_eq!(fit_columns(500.0, &[110.0, 110.0, 110.0], &[2, 0, 1], 10.0), vec![0, 1, 2]);
+        assert_eq!(fit_columns(240.0, &[110.0, 110.0, 110.0], &[2, 0, 1], 10.0), vec![1, 2]);
+        assert_eq!(fit_columns(50.0, &[110.0, 110.0], &[0, 1], 10.0), vec![0]);
     }
 
     #[test]
     fn empty_rows_take_no_space() {
         let list = vec![Row { height: Height::Px(50.0), cells: vec![] }, Row::single(Height::Fill(1.0), Comp::Plan, true)];
-        let out = rows(r(300.0, 200.0), &list, 8.0);
+        let out = rows(r(300.0, 200.0), &list, 8.0, &|_| 0);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].1.top(), 0.0);
         assert_eq!(out[0].1.height(), 200.0);

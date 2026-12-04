@@ -5,6 +5,7 @@ pub mod attention;
 pub mod buddy;
 pub mod charts;
 pub mod chrome;
+pub mod extra;
 pub mod idle;
 pub mod lists;
 pub mod numbers;

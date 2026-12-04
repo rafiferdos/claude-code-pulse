@@ -658,7 +658,17 @@ impl eframe::App for CardApp {
         let live_set = self.pager.current != Page::Idle;
         let set = if live_set { &self.config.layouts.live } else { &self.config.layouts.idle };
         let tier = set.tier([rect.width(), rect.height()]);
-        let layout = set.get(tier).clone();
+        let shown = match &self.pager.current {
+            Page::Session(id) => snap.sessions.iter().find(|x| &x.id == id),
+            _ => None,
+        };
+        // `PULSE_PRESET` shows one preset, for screenshots and trying them out.
+        let forced = std::env::var("PULSE_PRESET").ok().and_then(|n| crate::layout::model::presets::by_name(&n)).filter(|_| live_set);
+        let layout = match (forced, shown) {
+            (Some(p), _) => p.get(tier).clone(),
+            (None, Some(sess)) if self.config.layout_mode == config::LayoutMode::Auto => crate::layout::auto::live(sess, tier),
+            _ => set.get(tier).clone(),
+        };
         let bottom_reserve = if list.len() > 1 { 10.0 } else { 0.0 };
 
         // Slide the new page in from the side it came from.

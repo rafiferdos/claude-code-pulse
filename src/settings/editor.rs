@@ -69,6 +69,16 @@ impl Editor {
             }
         });
         ui.label(RichText::new("The card picks a size from its window, so each size has its own layout. Changes show on the card right away.").weak());
+        if self.live {
+            ui.horizontal(|ui| {
+                ui.label("While a session runs, show");
+                changed |= ui.selectable_value(&mut config.layout_mode, config::LayoutMode::Auto, "Auto").on_hover_text("Picks components from what the session is doing: the plan when there is one, subagents when several run, errors when calls fail").changed();
+                changed |= ui.selectable_value(&mut config.layout_mode, config::LayoutMode::Custom, "My layout").on_hover_text("Exactly the layout below").changed();
+            });
+            if config.layout_mode == config::LayoutMode::Auto {
+                ui.label(RichText::new("Auto is on: the preview shows what it picks now. Choosing a preset or editing below switches to your layout.").weak().size(11.5));
+            }
+        }
         ui.add_space(6.0);
 
         let live = self.live;
@@ -82,7 +92,11 @@ impl Editor {
                 ui.set_width(controls_width);
                 egui::ScrollArea::vertical().id_salt("layout-controls").auto_shrink([false, false]).show(ui, |ui| {
                     let set = if live { &mut config.layouts.live } else { &mut config.layouts.idle };
-                    changed |= controls(ui, set, tier, live);
+                    let edited = controls(ui, set, tier, live);
+                    if edited && live {
+                        config.layout_mode = config::LayoutMode::Custom;
+                    }
+                    changed |= edited;
                 });
             });
             ui.add_space(12.0);
@@ -121,9 +135,12 @@ impl Editor {
         self.motion.fx = config.motion.effects();
         self.motion.frame(now, dt * config.motion.speed, config.motion.preset != config::MotionPreset::Off && crate::card::anim::motion_allowed());
         let accent = config::parse_hex(&config.card.accent).map_or(PLAN, |[r, g, b]| Color32::from_rgb(r, g, b));
-        let layout = set.get(self.tier).clone();
         let tier = self.tier;
         let session = if self.live { snap.sessions.iter().find(|s| s.id == "demo-1") } else { None };
+        let layout = match session {
+            Some(sess) if config.layout_mode == config::LayoutMode::Auto => crate::layout::auto::live(sess, tier),
+            _ => set.get(self.tier).clone(),
+        };
         let motion = &mut self.motion;
         egui::Area::new(area_id).order(egui::Order::Middle).fixed_pos(Pos2::ZERO).constrain(false).interactable(false).show(&ctx, |ui| {
             let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(size[0], size[1]));
@@ -197,7 +214,7 @@ fn controls(ui: &mut egui::Ui, set: &mut TierSet, tier: TierId, live: bool) -> b
         ui.horizontal_wrapped(|ui| {
             if live {
                 for name in presets::NAMES {
-                    if ui.button(name).on_hover_text("Replaces all four sizes").clicked() {
+                    if ui.button(name).on_hover_text(format!("{}. Replaces all four sizes.", presets::about(name))).clicked() {
                         if let Some(p) = presets::by_name(name) {
                             *set = p;
                             changed = true;

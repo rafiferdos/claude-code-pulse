@@ -135,12 +135,19 @@ pub fn page(d: &mut Draw, rect: Rect, v: &View, bottom_reserve: f32) -> (Option<
     if header.has_hero() {
         hero(d, &mut area, v, live, &s);
     }
-    for (ri, row_rect) in rows(area, &v.layout.rows, s.gap) {
+    let rank = |c: Comp| v.layout.rank(c);
+    for (ri, row_rect) in rows(area, &v.layout.rows, s.gap, &rank) {
         let row = &v.layout.rows[ri];
-        let weights: Vec<f32> = row.cells.iter().map(|c| c.weight).collect();
-        for (ci, (cell, cell_rect)) in row.cells.iter().zip(columns(row_rect, &weights, s.gap)).enumerate() {
+        // Too narrow for every cell: the least important give way.
+        let cell_rank: Vec<usize> = row.cells.iter().map(|c| c.items.iter().map(|x| rank(*x)).min().unwrap_or(usize::MAX)).collect();
+        let cell_min: Vec<f32> = row.cells.iter().map(|c| if c.framed { 120.0 } else { 70.0 }).collect();
+        let kept = crate::layout::engine::fit_columns(row_rect.width(), &cell_min, &cell_rank, s.gap);
+        let weights: Vec<f32> = kept.iter().map(|&i| row.cells[i].weight).collect();
+        for (&ci, cell_rect) in kept.iter().zip(columns(row_rect, &weights, s.gap)) {
+            let cell = &row.cells[ci];
             let mins: Vec<f32> = cell.items.iter().map(|c| info(*c).min + if cell.framed { crate::layout::engine::FRAME } else { 0.0 }).collect();
-            for (ii, r) in stack(cell_rect, &mins, s.gap) {
+            let ranks: Vec<usize> = cell.items.iter().map(|c| rank(*c)).collect();
+            for (ii, r) in stack(cell_rect, &mins, &ranks, s.gap) {
                 let comp = &cell.items[ii];
                 d.m.scope = format!("r{ri}c{ci}i{ii}");
                 let inner = if cell.framed {
@@ -410,9 +417,11 @@ fn component(d: &mut Draw, c: Comp, r: Rect, v: &View, live: &Live, s: &Scale, f
         Comp::Plan => lists::plan(d, r, live),
         Comp::Activity => lists::timeline(d, r, live),
         Comp::WorkMix => {
-            let rad = (r.height() / 2.0 - 2.0).min(40.0).max(8.0);
-            charts::donut(d, Pos2::new(r.left() + rad + 4.0, r.center().y), rad, live);
-            let rest = Rect::from_min_max(Pos2::new(r.left() + rad * 2.0 + 18.0, r.top()), r.max);
+            // The ring's outer edge is rad + stroke / 2; the legend starts past it.
+            let rad = (r.height() / 2.0 - 2.0).min(40.0).min(r.width() * 0.22).max(8.0);
+            let outer = rad + (rad * 0.3).max(5.0) / 2.0;
+            charts::donut(d, Pos2::new(r.left() + outer + 2.0, r.center().y), rad, live);
+            let rest = Rect::from_min_max(Pos2::new(r.left() + outer * 2.0 + 14.0, r.top()), r.max);
             if v.tier == TierId::Large && rest.width() > 120.0 {
                 charts::kind_bars(d, rest, live);
             } else {
@@ -479,6 +488,28 @@ fn component(d: &mut Draw, c: Comp, r: Rect, v: &View, live: &Live, s: &Scale, f
             super::widgets::buddy::buddy(d, r, live, v.mascot, m.action, m.color, v.minions);
         }
         Comp::Squad => super::widgets::buddy::squad(d, r, live, v.mascot),
+        Comp::Now => super::widgets::extra::now(d, r, live),
+        Comp::Timeline => super::widgets::extra::timeline(d, r, live),
+        Comp::Errors => super::widgets::extra::errors(d, r, live),
+        Comp::LimitForecast => super::widgets::extra::limit_forecast(d, r, &snap.limits),
+        Comp::ContextForecast => super::widgets::extra::context_forecast(d, r, live),
+        Comp::Git => super::widgets::extra::git(d, r, v.session),
+        Comp::Waiting => super::widgets::extra::waiting(d, r, &snap.sessions),
+        Comp::FocusTime => super::widgets::extra::focus_time(d, r, &snap.stats),
+        Comp::Ask => match v.session.filter(|x| x.needs_you()) {
+            Some(sess) => {
+                use super::widgets::attention::{self, Act};
+                match attention::page(d, r, sess, s.title * 0.8, false, true, v.details) {
+                    Some(Act::Open) => return Some(Click::Focus(sess.id.clone())),
+                    Some(Act::Snooze) => return Some(Click::Snooze(sess.id.clone())),
+                    _ => {}
+                }
+            }
+            None => {
+                super::widgets::icon(&d.p, Pos2::new(r.left() + 7.0, r.top() + 10.0), LucideIcon::CircleCheck, 13.0, DONE);
+                super::widgets::label(&d.p, r.left() + 20.0, r.top() + 10.0, "Nothing waiting on you here", font(12.0, false), d.t.muted_fg, r.width() - 20.0);
+            }
+        },
     }
     let _ = framed;
     None

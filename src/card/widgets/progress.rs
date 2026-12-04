@@ -113,10 +113,21 @@ pub fn ring(d: &mut Draw, rect: Rect, live: &Live) {
         d.p.line_segment([c + dir * (r - w), c + dir * (r + w)], Stroke::new(1.5, d.t.surface));
     }
     text(&d.p, c, Align2::CENTER_CENTER, &format!("{:.0}%", f * 100.0), font(r * 0.5, true), d.t.fg);
+    // The hero already names the current step; this says what's done and what's next.
     let x = c.x + r + 12.0;
-    let current = live.steps.get(live.current()).map(|s| s.text.as_str()).unwrap_or("");
-    runs(&d.p, Pos2::new(x, rect.center().y - 17.0), &[(&step_label(live), font(12.0, true), d.accent)], rect.right() - x);
-    runs(&d.p, Pos2::new(x, rect.center().y + 1.0), &[(current, font(12.0, false), d.t.muted_fg)], rect.right() - x);
+    let (done_line, next_line) = done_and_next(live);
+    runs(&d.p, Pos2::new(x, rect.center().y - 17.0), &[(&done_line, font(12.0, true), d.accent)], rect.right() - x);
+    runs(&d.p, Pos2::new(x, rect.center().y + 1.0), &[(&next_line, font(12.0, false), d.t.muted_fg)], rect.right() - x);
+}
+
+/// "2 of 5 done" and "Next: …", or what fits when there's no plan.
+fn done_and_next(live: &Live) -> (String, String) {
+    let n = live.steps.len();
+    if n == 0 {
+        return (if live.is_working { "No plan yet".into() } else { "Finished".into() }, format!("{} tool calls", live.tools));
+    }
+    let next = live.steps.iter().skip(live.current() + 1).find(|s| s.status != "completed").map(|s| s.text.clone());
+    (format!("{} of {n} done", live.done_count()), next.map_or("Last step".to_string(), |t| format!("Next: {t}")))
 }
 
 /// Numbered chips joined by a line; done ones show a check.
@@ -167,6 +178,7 @@ pub fn percent(d: &mut Draw, rect: Rect, live: &Live) {
     let f = d.m.spring("pct-f", fraction(live), 30.0);
     let big = text(&d.p, Pos2::new(rect.left(), rect.center().y), Align2::LEFT_CENTER, &format!("{:.0}%", f * 100.0), font(rect.height() * 0.8, true), if live.all_done() { DONE } else { d.t.fg });
     let x = big.right() + 12.0;
-    text(&d.p, Pos2::new(x, rect.top() + 6.0), Align2::LEFT_CENTER, &step_label(live), font(11.5, true), d.accent);
+    let (done_line, next_line) = done_and_next(live);
+    runs(&d.p, Pos2::new(x, rect.top() - 2.0), &[(&done_line, font(11.5, true), d.accent), ("  ", font(11.5, false), d.t.fg), (&next_line, font(11.5, false), d.t.muted_fg)], rect.right() - x);
     bar(&d.p, Rect::from_min_max(Pos2::new(x, rect.bottom() - 9.0), Pos2::new(rect.right(), rect.bottom() - 4.0)), f, d.accent, d.t.muted);
 }

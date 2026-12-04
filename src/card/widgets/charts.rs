@@ -86,14 +86,28 @@ pub fn donut(d: &mut Draw, center: Pos2, r: f32, live: &Live) {
         }
         a += sweep;
     }
+    // The total sits inside the ring only when it fits there.
+    let inner = r - w / 2.0 - 2.0;
     let shown = d.m.spring("donut-total", total as f32, 90.0).round() as u32;
-    text(&d.p, center + Vec2::new(0.0, -4.0), Align2::CENTER_CENTER, &shown.to_string(), font(r * 0.55, true), d.t.fg);
-    text(&d.p, center + Vec2::new(0.0, r * 0.38), Align2::CENTER_CENTER, "tools", font(9.5, false), d.t.muted_fg);
+    let label_fits = inner >= 20.0;
+    let size = (r * 0.55).min(inner * if label_fits { 0.75 } else { 1.0 });
+    if size >= 8.0 {
+        let dy = if label_fits { -inner * 0.18 } else { 0.0 };
+        text(&d.p, center + Vec2::new(0.0, dy), Align2::CENTER_CENTER, &shown.to_string(), font(size, true), d.t.fg);
+    }
+    if label_fits {
+        text(&d.p, center + Vec2::new(0.0, inner * 0.5), Align2::CENTER_CENTER, "tools", font((inner * 0.36).min(9.5), false), d.t.muted_fg);
+    }
 }
 
 /// The donut's legend: icon, kind, count, as many rows as fit.
 pub fn legend(d: &mut Draw, rect: Rect, live: &Live) {
     let row = 17.0;
+    if rect.width() < 64.0 {
+        return;
+    }
+    let saved = d.p.clone();
+    d.p = d.p.with_clip_rect(rect.expand2(Vec2::new(0.0, 2.0)).intersect(saved.clip_rect()));
     let mut y = rect.top() + row / 2.0;
     for (cat, n) in mix_counts(live) {
         if y > rect.bottom() - row / 2.0 + 1.0 {
@@ -105,6 +119,7 @@ pub fn legend(d: &mut Draw, rect: Rect, live: &Live) {
         text(&d.p, Pos2::new(rect.right(), y), Align2::RIGHT_CENTER, &n.to_string(), font(11.5, true), d.t.fg);
         y += row;
     }
+    d.p = saved;
 }
 
 /// Horizontal bars per kind of work, for the largest layout.

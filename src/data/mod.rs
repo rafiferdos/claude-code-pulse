@@ -252,7 +252,8 @@ impl Worker {
                 } else {
                     (None, 0)
                 };
-                Session { id: entry.session_id.clone(), pid: entry.pid, source: entry.source(), project, title, status, detail, live, last_ms: last, ask, waiting_since }
+                let branch = git_branch(if entry.cwd.is_empty() { state.map_or("", |s| s.cwd.as_str()) } else { &entry.cwd });
+                Session { id: entry.session_id.clone(), pid: entry.pid, source: entry.source(), project, title, status, detail, live, last_ms: last, ask, waiting_since, branch }
             })
             .collect();
         order(&mut sessions);
@@ -278,6 +279,22 @@ fn same(a: &Snapshot, b: &Snapshot) -> bool {
         (sessions, s.limits.clone(), s.limits_note.clone(), Arc::as_ptr(&s.stats))
     };
     key(a) == key(b) && a.sys.cpu_hist.len() == b.sys.cpu_hist.len() && a.sys.cpu == b.sys.cpu
+}
+
+/// The branch in `cwd`'s `.git/HEAD` (worktrees too); empty when detached or not a repo.
+pub fn git_branch(cwd: &str) -> String {
+    if cwd.is_empty() {
+        return String::new();
+    }
+    let dot = std::path::Path::new(cwd).join(".git");
+    let head = if dot.is_file() {
+        std::fs::read_to_string(&dot).ok().and_then(|t| t.strip_prefix("gitdir:").map(|g| std::path::PathBuf::from(g.trim()).join("HEAD")))
+    } else {
+        Some(dot.join("HEAD"))
+    };
+    head.and_then(|h| std::fs::read_to_string(h).ok())
+        .and_then(|t| t.trim().strip_prefix("ref: refs/heads/").map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// The pulse mod's richer file for this session, when it is current.

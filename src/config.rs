@@ -378,17 +378,49 @@ pub struct Config {
     pub smart: Smart,
     pub motion: MotionPrefs,
     pub layouts: Layouts,
+    /// Auto picks components from what the session is doing; Custom uses `layouts`.
+    pub layout_mode: LayoutMode,
     pub hotkeys: Hotkeys,
     pub data: DataPrefs,
     /// Until (unix ms) attention pop-ups are paused.
     pub quiet_until: u64,
 }
 
-pub const VERSION: u32 = 1;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutMode {
+    /// Chooses what to show from what the session is doing and the space.
+    #[default]
+    Auto,
+    /// The layouts the person set up (or a preset).
+    Custom,
+}
+
+pub const VERSION: u32 = 2;
+
+/// Brings a config written by an older Pulse up to date.
+pub fn migrate(config: &mut Config) {
+    if config.version < 2 {
+        // Acrylic and Mica were hidden in 0.1.1; they drew a grey card.
+        config.card.backdrop = Backdrop::Solid;
+        // An untouched 0.1 layout moves to Auto; one the person edited stays theirs.
+        let live = &config.layouts.live;
+        if *live == crate::layout::model::presets::legacy_default() || *live == crate::layout::model::presets::live_default() {
+            config.layouts.live = crate::layout::model::presets::live_default();
+            config.layout_mode = LayoutMode::Auto;
+        } else {
+            config.layout_mode = LayoutMode::Custom;
+        }
+    }
+    config.version = VERSION;
+}
 
 pub fn load() -> Config {
-    let mut config: Config = std::fs::read(crate::paths::config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    config.version = VERSION;
+    let mut config: Config = match std::fs::read(crate::paths::config_path()) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(_) => Config { version: VERSION, ..Config::default() },
+    };
+    migrate(&mut config);
     config.card.opacity = config.card.opacity.clamp(0.3, 1.0);
     config.card.scale = config.card.scale.clamp(0.8, 1.4);
     config.motion.speed = config.motion.speed.clamp(0.5, 2.0);
@@ -473,6 +505,22 @@ mod tests {
         m.preset = MotionPreset::Custom;
         m.custom.shimmer = false;
         assert!(!m.effects().shimmer && m.effects().odometer);
+    }
+
+    #[test]
+    fn version_1_configs_move_forward() {
+        use crate::layout::model::presets;
+        let mut untouched = Config { version: 1, ..Config::default() };
+        untouched.layouts.live = presets::legacy_default();
+        untouched.card.backdrop = Backdrop::Mica;
+        migrate(&mut untouched);
+        assert_eq!((untouched.version, untouched.card.backdrop, untouched.layout_mode), (VERSION, Backdrop::Solid, LayoutMode::Auto));
+        assert_eq!(untouched.layouts.live, presets::live_default());
+        let mut edited = Config { version: 1, ..Config::default() };
+        edited.layouts.live = presets::ticker();
+        migrate(&mut edited);
+        assert_eq!(edited.layout_mode, LayoutMode::Custom, "a layout the person made stays theirs");
+        assert_eq!(edited.layouts.live, presets::ticker());
     }
 
     #[test]

@@ -148,6 +148,15 @@ pub enum Comp {
     Clock,
     Buddy,
     Squad,
+    Now,
+    Ask,
+    Timeline,
+    Errors,
+    LimitForecast,
+    ContextForecast,
+    Git,
+    Waiting,
+    FocusTime,
 }
 
 impl Comp {
@@ -172,8 +181,14 @@ impl Comp {
         Comp::Progress,
         Comp::Buddy,
         Comp::Squad,
+        Comp::Now,
+        Comp::Ask,
+        Comp::Timeline,
+        Comp::Errors,
+        Comp::ContextForecast,
+        Comp::Git,
     ];
-    pub const ANYTIME: &'static [Comp] = &[Comp::Today, Comp::Week, Comp::DayBars, Comp::Heatmap, Comp::Recent, Comp::Projects, Comp::Models, Comp::Streak, Comp::NextReset, Comp::Clock];
+    pub const ANYTIME: &'static [Comp] = &[Comp::Today, Comp::Week, Comp::DayBars, Comp::Heatmap, Comp::Recent, Comp::Projects, Comp::Models, Comp::Streak, Comp::NextReset, Comp::Clock, Comp::LimitForecast, Comp::Waiting, Comp::FocusTime];
 
     pub fn all() -> impl Iterator<Item = Comp> {
         Self::LIVE.iter().chain(Self::ANYTIME).copied()
@@ -229,11 +244,50 @@ impl Row {
 pub struct TierLayout {
     pub header: Header,
     pub rows: Vec<Row>,
+    /// What stays when space runs out, most important first. Items not
+    /// listed rank after it, in the order they appear.
+    pub priority: Vec<Comp>,
 }
 
 impl Default for TierLayout {
     fn default() -> Self {
-        Self { header: Header::default(), rows: Vec::new() }
+        Self { header: Header::default(), rows: Vec::new(), priority: Vec::new() }
+    }
+}
+
+impl TierLayout {
+    pub fn new(header: Header, rows: Vec<Row>) -> Self {
+        Self { header, rows, priority: Vec::new() }
+    }
+
+    /// Every item, in the order it appears (rows, then cells, then stack).
+    pub fn items(&self) -> Vec<Comp> {
+        let mut out = Vec::new();
+        for row in &self.rows {
+            for cell in &row.cells {
+                for c in &cell.items {
+                    if !out.contains(c) {
+                        out.push(*c);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// 0 = most important.
+    pub fn rank(&self, c: Comp) -> usize {
+        if let Some(i) = self.priority.iter().position(|p| *p == c) {
+            return i;
+        }
+        self.priority.len() + self.items().iter().position(|p| *p == c).unwrap_or(999)
+    }
+
+    /// The items in priority order (the listed ones, then the rest).
+    pub fn ordered(&self) -> Vec<Comp> {
+        let mut all = self.items();
+        all.sort_by_key(|c| self.rank(*c));
+        all
     }
 }
 
@@ -319,12 +373,48 @@ pub mod presets {
     const THRESHOLDS: [[f32; 2]; 3] = [[340.0, 150.0], [520.0, 260.0], [780.0, 420.0]];
 
     /// The original card, as it shipped before layouts were editable.
+    fn t(header: Header, rows: Vec<Row>) -> TierLayout {
+        TierLayout::new(header, rows)
+    }
+    fn set(tiers: [TierLayout; 4]) -> TierSet {
+        TierSet { thresholds: THRESHOLDS, tiers }
+    }
+    fn one(h: Height, c: Comp) -> Row {
+        Row::single(h, c, false)
+    }
+    fn framed(h: Height, cells: &[(Comp, f32)]) -> Row {
+        Row::new(h, cells.iter().map(|(c, w)| Cell::one(*c, *w, true)).collect())
+    }
+    fn plain(h: Height, cells: &[(Comp, f32)]) -> Row {
+        Row::new(h, cells.iter().map(|(c, w)| Cell::one(*c, *w, false)).collect())
+    }
+    const FILL: Height = Height::Fill(1.0);
+    fn px(h: f32) -> Height {
+        Height::Px(h)
+    }
+    fn hdr(progress: ProgressStyle, kicker: bool, title: bool, now_line: bool, clock: bool) -> Header {
+        Header { progress, kicker, title, now_line, clock }
+    }
+
+    /// The plan leads; what's happening now is one line under it.
     pub fn live_default() -> TierSet {
+        let h = Header { now_line: false, ..Header::default() };
+        set([
+            t(Header::default(), vec![one(px(4.0), MixBar)]),
+            t(h, vec![one(px(22.0), Now), one(FILL, Plan), plain(px(34.0), &[(LimitsCompact, 1.0), (SystemMini, 1.0)])]),
+            t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.5), (Agents, 1.0)]), framed(px(118.0), &[(WorkMix, 1.15), (Files, 1.0), (Limits, 1.0)])]),
+            t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.4), (Squad, 1.1), (Buddy, 1.0)]), framed(px(124.0), &[(WorkMix, 1.4), (Files, 1.0), (Limits, 1.0), (System, 1.1)])]),
+        ])
+    }
+
+    /// The 0.1 default, kept to recognise configs that never changed it.
+    pub fn legacy_default() -> TierSet {
         TierSet {
             thresholds: THRESHOLDS,
             tiers: [
-                TierLayout { header: Header::default(), rows: vec![Row::single(Height::Px(4.0), MixBar, false)] },
+                TierLayout::new(Header::default(), vec![Row::single(Height::Px(4.0), MixBar, false)]),
                 TierLayout {
+                    priority: Vec::new(),
                     header: Header::default(),
                     rows: vec![
                         Row::single(Height::Px(20.0), Stats, false),
@@ -334,6 +424,7 @@ pub mod presets {
                     ],
                 },
                 TierLayout {
+                    priority: Vec::new(),
                     header: Header::default(),
                     rows: vec![
                         Row::single(Height::Px(22.0), Stats, false),
@@ -342,6 +433,7 @@ pub mod presets {
                     ],
                 },
                 TierLayout {
+                    priority: Vec::new(),
                     header: Header::default(),
                     rows: vec![
                         Row::single(Height::Px(22.0), Stats, false),
@@ -363,8 +455,9 @@ pub mod presets {
         TierSet {
             thresholds: THRESHOLDS,
             tiers: [
-                TierLayout { header: quiet, rows: vec![Row::single(Height::Auto, LimitsCompact, false)] },
+                TierLayout::new(quiet, vec![Row::single(Height::Auto, LimitsCompact, false)]),
                 TierLayout {
+                    priority: Vec::new(),
                     header: quiet,
                     rows: vec![
                         Row::single(Height::Auto, Today, false),
@@ -372,6 +465,7 @@ pub mod presets {
                     ],
                 },
                 TierLayout {
+                    priority: Vec::new(),
                     header: quiet,
                     rows: vec![
                         Row::single(Height::Auto, Today, false),
@@ -380,6 +474,7 @@ pub mod presets {
                     ],
                 },
                 TierLayout {
+                    priority: Vec::new(),
                     header: quiet,
                     rows: vec![
                         Row::single(Height::Auto, Today, false),
@@ -395,6 +490,7 @@ pub mod presets {
     pub fn focus() -> TierSet {
         let mut set = live_default();
         for tier in &mut set.tiers {
+            tier.header.now_line = true;
             tier.rows.clear();
         }
         set
@@ -411,20 +507,18 @@ pub mod presets {
 
     /// Thin line, title and clock; two panels from Medium up.
     pub fn minimal() -> TierSet {
-        let mut set = live_default();
-        for tier in &mut set.tiers {
-            tier.header.progress = ProgressStyle::Line;
-            tier.header.kicker = false;
-        }
-        set.tiers[1].rows = vec![Row::single(Height::Fill(1.0), Activity, false)];
-        set.tiers[2].rows = vec![Row::new(Height::Fill(1.0), vec![Cell::one(Plan, 1.0, true), Cell::one(Activity, 1.0, true)])];
-        set.tiers[3].rows = set.tiers[2].rows.clone();
-        set
+        let h = hdr(ProgressStyle::Line, false, true, true, true);
+        set([
+            t(h, vec![]),
+            t(h, vec![one(FILL, Plan)]),
+            t(h, vec![framed(FILL, &[(Plan, 1.0), (Activity, 1.0)])]),
+            t(h, vec![framed(FILL, &[(Plan, 1.0), (Activity, 1.0)])]),
+        ])
     }
 
     /// Everything, everywhere it fits.
     pub fn dashboard() -> TierSet {
-        let mut set = live_default();
+        let mut set = legacy_default();
         set.tiers[0].header.progress = ProgressStyle::Segments;
         set.tiers[1].rows.insert(1, Row::single(Height::Px(18.0), Pace, false));
         set.tiers[2].rows.insert(1, Row::single(Height::Px(16.0), Pace, false));
@@ -432,7 +526,167 @@ pub mod presets {
         set
     }
 
-    pub const NAMES: [&str; 5] = ["Default", "Minimal", "Focus", "Info only", "Dashboard"];
+    /// The plan, big, at every size.
+    pub fn plan_first() -> TierSet {
+        let h = hdr(ProgressStyle::Segments, true, true, false, true);
+        set([
+            t(h, vec![one(px(20.0), Now)]),
+            t(h, vec![one(FILL, Plan), one(px(22.0), Now)]),
+            t(h, vec![framed(FILL, &[(Plan, 1.0)]), one(px(22.0), Now)]),
+            t(h, vec![framed(FILL, &[(Plan, 2.0), (Agents, 1.0)]), one(px(22.0), Now)]),
+        ])
+    }
+
+    /// A running ticker of what Claude does.
+    pub fn ticker() -> TierSet {
+        let h = hdr(ProgressStyle::Line, false, true, false, true);
+        set([
+            t(h, vec![one(px(22.0), Now)]),
+            t(h, vec![one(px(22.0), Now), one(FILL, Activity)]),
+            t(h, vec![one(px(22.0), Now), framed(FILL, &[(Activity, 1.4), (Timeline, 1.0)])]),
+            t(h, vec![one(px(22.0), Now), framed(FILL, &[(Activity, 1.4), (Timeline, 1.2), (Errors, 1.0)])]),
+        ])
+    }
+
+    /// The character, the title and the clock. Nothing else.
+    pub fn zen() -> TierSet {
+        let h = hdr(ProgressStyle::Track, false, true, false, true);
+        set([t(h, vec![]), t(h, vec![]), t(h, vec![one(FILL, Buddy)]), t(h, vec![one(FILL, Buddy)])])
+    }
+
+    /// Your character on stage, telling you what's going on.
+    pub fn buddy() -> TierSet {
+        let h = hdr(ProgressStyle::Line, true, true, false, true);
+        set([
+            t(h, vec![]),
+            t(h, vec![one(FILL, Buddy)]),
+            t(h, vec![one(FILL, Buddy), one(px(22.0), Now)]),
+            t(h, vec![plain(FILL, &[(Buddy, 1.6), (Plan, 1.0)]), one(px(22.0), Now)]),
+        ])
+    }
+
+    /// Subagents front and centre.
+    pub fn squad() -> TierSet {
+        let h = Header { now_line: false, ..Header::default() };
+        set([
+            t(Header::default(), vec![]),
+            t(h, vec![one(px(22.0), Now), one(FILL, Squad)]),
+            t(h, vec![one(px(22.0), Now), framed(FILL, &[(Squad, 1.4), (Plan, 1.0)])]),
+            t(h, vec![one(px(22.0), Now), framed(FILL, &[(Squad, 1.5), (Plan, 1.0)]), framed(px(110.0), &[(Agents, 1.0), (Timeline, 1.0)])]),
+        ])
+    }
+
+    /// Everything that matters on a big screen.
+    pub fn mission_control() -> TierSet {
+        let h = Header { now_line: false, ..Header::default() };
+        set([
+            t(Header::default(), vec![one(px(4.0), MixBar)]),
+            t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), plain(FILL, &[(Plan, 1.0), (Activity, 1.0)])]),
+            t(h, vec![one(px(22.0), Stats), one(px(22.0), Now), framed(FILL, &[(Plan, 1.0), (Activity, 1.0), (Squad, 1.0)]), framed(px(84.0), &[(Timeline, 1.0)])]),
+            t(h, vec![
+                one(px(22.0), Stats),
+                one(px(22.0), Now),
+                framed(FILL, &[(Plan, 1.0), (Activity, 1.1), (Squad, 1.0)]),
+                framed(px(84.0), &[(Timeline, 2.0), (Errors, 1.0)]),
+                framed(px(92.0), &[(Limits, 1.0), (LimitForecast, 1.2), (ContextForecast, 1.2), (System, 1.0)]),
+            ]),
+        ])
+    }
+
+    /// Your plan limits and how fast you're using them.
+    pub fn usage_watch() -> TierSet {
+        let h = hdr(ProgressStyle::Line, false, true, false, false);
+        set([
+            t(h, vec![one(FILL, LimitsCompact)]),
+            t(h, vec![one(px(34.0), LimitsCompact), one(FILL, LimitForecast), one(px(22.0), ContextForecast)]),
+            t(h, vec![framed(FILL, &[(Limits, 1.0), (LimitForecast, 1.2)]), framed(px(90.0), &[(ContextForecast, 1.0), (FocusTime, 1.0)])]),
+            t(h, vec![framed(FILL, &[(Limits, 1.0), (LimitForecast, 1.3), (Context, 1.0)]), framed(px(96.0), &[(ContextForecast, 1.0), (FocusTime, 1.0), (System, 1.0)])]),
+        ])
+    }
+
+    /// A thin bar for the edge of the screen.
+    pub fn strip() -> TierSet {
+        let h = hdr(ProgressStyle::Segments, false, true, false, true);
+        set([t(h, vec![]), t(h, vec![one(px(22.0), Now)]), t(h, vec![one(px(22.0), Now)]), t(h, vec![one(px(22.0), Now)])])
+    }
+
+    /// A big clock with the step underneath.
+    pub fn big_clock() -> TierSet {
+        let h = hdr(ProgressStyle::Track, true, true, false, true);
+        set([t(h, vec![]), t(h, vec![one(px(22.0), Now)]), t(h, vec![one(px(22.0), Now), one(FILL, Plan)]), t(h, vec![one(px(22.0), Now), framed(FILL, &[(Plan, 1.0), (Buddy, 1.0)])])])
+    }
+
+    /// Numbers for people who like numbers.
+    pub fn nerd() -> TierSet {
+        let h = Header { now_line: false, ..Header::default() };
+        set([
+            t(h, vec![one(px(22.0), Stats)]),
+            t(h, vec![one(px(22.0), Stats), one(px(18.0), Pace), one(FILL, Timeline)]),
+            t(h, vec![one(px(22.0), Stats), one(px(18.0), Pace), framed(FILL, &[(Timeline, 1.4), (KindBars, 1.0)]), framed(px(96.0), &[(ContextForecast, 1.0), (Errors, 1.0)])]),
+            t(h, vec![
+                one(px(22.0), Stats),
+                one(px(18.0), Pace),
+                framed(FILL, &[(Timeline, 1.6), (WorkMix, 1.2), (KindBars, 1.0)]),
+                framed(px(100.0), &[(ContextForecast, 1.0), (Errors, 1.0), (Files, 1.0), (System, 1.0)]),
+            ]),
+        ])
+    }
+
+    /// When each tool ran, at a glance.
+    pub fn timeline() -> TierSet {
+        let h = Header { now_line: false, ..Header::default() };
+        set([
+            t(h, vec![one(px(22.0), Now)]),
+            t(h, vec![one(px(22.0), Now), one(FILL, Timeline)]),
+            t(h, vec![one(px(22.0), Now), framed(FILL, &[(Timeline, 1.0)]), framed(px(90.0), &[(Plan, 1.0), (Errors, 1.0)])]),
+            t(h, vec![one(px(22.0), Now), framed(FILL, &[(Timeline, 2.0), (Plan, 1.0)]), framed(px(96.0), &[(Errors, 1.0), (Files, 1.0), (Limits, 1.0)])]),
+        ])
+    }
+
+    /// The ring, the title and who's waiting on you.
+    pub fn glance() -> TierSet {
+        let h = hdr(ProgressStyle::Ring, true, false, true, false);
+        set([
+            t(h, vec![]),
+            t(h, vec![one(px(34.0), LimitsCompact)]),
+            t(h, vec![framed(FILL, &[(Waiting, 1.0), (Limits, 1.0)])]),
+            t(h, vec![framed(FILL, &[(Waiting, 1.0), (Limits, 1.0), (FocusTime, 1.0)])]),
+        ])
+    }
+
+    /// Quiet: a thin line, the title and the plan.
+    pub fn calm() -> TierSet {
+        let h = hdr(ProgressStyle::Line, false, true, false, false);
+        set([t(h, vec![]), t(h, vec![one(FILL, Plan)]), t(h, vec![one(FILL, Plan)]), t(h, vec![one(FILL, Plan)])])
+    }
+
+    pub const NAMES: [&str; 18] = [
+        "Default", "Minimal", "Focus", "Info only", "Dashboard", "Plan first", "Ticker", "Zen", "Buddy", "Squad", "Mission control", "Usage watch", "Strip", "Big clock", "Nerd stats", "Timeline", "Glance", "Calm",
+    ];
+
+    pub fn about(name: &str) -> &'static str {
+        match name {
+            "Default" => "The plan leads, with what's happening now in one line",
+            "Minimal" => "A thin line, the title and two panels",
+            "Focus" => "Only the progress and the title",
+            "Info only" => "Numbers and lists, no progress row",
+            "Dashboard" => "Everything, everywhere it fits",
+            "Plan first" => "The plan, big, at every size",
+            "Ticker" => "A running list of what Claude does",
+            "Zen" => "Your character, the title and the clock",
+            "Buddy" => "Your character on stage, telling you what's going on",
+            "Squad" => "Subagents front and centre",
+            "Mission control" => "Everything that matters, for a big screen",
+            "Usage watch" => "Plan limits and how fast you're using them",
+            "Strip" => "A thin bar for the edge of the screen",
+            "Big clock" => "The elapsed time, large, with the step",
+            "Nerd stats" => "Timeline, pace, mix and context",
+            "Timeline" => "When each tool ran, at a glance",
+            "Glance" => "A ring, the title and who's waiting on you",
+            "Calm" => "A thin line, the title and the plan",
+            _ => "",
+        }
+    }
 
     pub fn by_name(name: &str) -> Option<TierSet> {
         Some(match name {
@@ -441,6 +695,19 @@ pub mod presets {
             "Focus" => focus(),
             "Info only" => info_only(),
             "Dashboard" => dashboard(),
+            "Plan first" => plan_first(),
+            "Ticker" => ticker(),
+            "Zen" => zen(),
+            "Buddy" => buddy(),
+            "Squad" => squad(),
+            "Mission control" => mission_control(),
+            "Usage watch" => usage_watch(),
+            "Strip" => strip(),
+            "Big clock" => big_clock(),
+            "Nerd stats" => nerd(),
+            "Timeline" => timeline(),
+            "Glance" => glance(),
+            "Calm" => calm(),
             _ => return None,
         })
     }

@@ -30,7 +30,8 @@ fn saying(live: &Live, action: Action) -> (String, String) {
 pub fn buddy(d: &mut Draw, r: Rect, live: &Live, who: Mascot, action: Action, color: Color32, minions: bool) {
     let who = if super::sprites::is_sprite(who) { who } else { Mascot::Robot };
     let px = ((r.height() - 16.0) / 13.0).clamp(2.0, 9.0).floor();
-    let feet = Pos2::new(r.left() + 8.0 + 6.0 * px, r.bottom() - 4.0);
+    // Centred in its space, with room for the sidekicks underneath.
+    let feet = Pos2::new(r.left() + 8.0 + 6.0 * px, (r.center().y + 6.5 * px).min(r.bottom() - 4.0));
     let moving = d.m.enabled && d.m.fx.mascot_walk;
     // A soft spot of ground under the feet.
     d.p.rect_filled(Rect::from_center_size(Pos2::new(feet.x, feet.y - 1.0), Vec2::new(10.0 * px, 2.0)), CornerRadius::same(1), d.t.muted);
@@ -64,7 +65,7 @@ pub fn buddy(d: &mut Draw, r: Rect, live: &Live, who: Mascot, action: Action, co
                 break;
             }
             let (c, prop) = agent_look(&a.kind);
-            draw(&d.p, who, Action::Walk, Pos2::new(x, r.bottom() - 2.0), mpx, c, prop, d.m.now + i as f32 * 0.31, moving);
+            draw(&d.p, who, Action::Walk, Pos2::new(x, (bubble.bottom() + 13.0 * mpx).min(r.bottom() - 2.0)), mpx, c, prop, d.m.now + i as f32 * 0.31, moving);
             x += 14.0 * mpx;
         }
     }
@@ -76,9 +77,9 @@ pub fn squad(d: &mut Draw, r: Rect, live: &Live, who: Mascot) {
         label(&d.p, r.left(), r.top() + 10.0, "No subagents this turn", font(12.0, false), d.t.muted_fg, r.width());
         return;
     }
-    let cols = ((r.width() / 150.0).floor() as usize).max(1);
+    let cols = ((r.width() / 140.0).floor() as usize).max(1);
     let cell_w = r.width() / cols as f32;
-    let cell_h = 44.0;
+    let cell_h = 38.0;
     let moving = d.m.enabled && d.m.fx.mascot_walk;
     let mut agents: Vec<_> = live.agents.iter().collect();
     agents.sort_by_key(|a| (!a.is_live, a.is_failed));
@@ -109,6 +110,6 @@ pub fn squad(d: &mut Draw, r: Rect, live: &Live, who: Mascot) {
             ("done".to_string(), DONE)
         };
         super::runs(&d.p, Pos2::new(x, cell.top() + 4.0), &[(&a.kind, font(12.0, true), d.t.fg), (&format!("  {state}"), font(11.0, true), sc)], cell.right() - x);
-        label(&d.p, x, cell.top() + 28.0, &a.desc, font(11.0, false), d.t.muted_fg, cell.right() - x);
+        label(&d.p, x, cell.top() + 25.0, &a.desc, font(11.0, false), d.t.muted_fg, cell.right() - x);
     }
 }

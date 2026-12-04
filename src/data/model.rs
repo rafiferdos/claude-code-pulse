@@ -263,6 +263,9 @@ pub struct Session {
     pub ask: Option<super::ask::Ask>,
     /// When it started waiting for the person, ms since the epoch.
     pub waiting_since: u64,
+    /// The git branch of its folder, if any.
+    #[serde(default)]
+    pub branch: String,
 }
 
 impl Session {
