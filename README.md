@@ -54,7 +54,7 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
 
 ### Coming next
 
-- **A signed release download.**
+- **Code signing,** and a `winget` package.
 
 | Small | Idle dashboard (light) |
 |---|---|
@@ -62,7 +62,12 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
 
 ## Install
 
-Release downloads are coming soon. For now, build from source (see below) and run `claude-pulse.exe`. A tray icon appears, and the card shows up when a working session goes into the background. Pulse starts with Windows by default; turn that off in Settings › General. It needs Windows 10 or 11 (x64).
+1. Download `claude-pulse.exe` from the [latest release](https://github.com/rafiferdos/claude-code-pulse/releases/latest).
+2. Put it somewhere permanent, for example `%LOCALAPPDATA%\Programs\ClaudePulse\`, and run it.
+
+A tray icon appears, and the card shows up when a working session goes into the background. Pulse starts with Windows by default; turn that off in Settings › General. To uninstall, quit Pulse from its tray menu and delete the file.
+
+The exe isn't code-signed yet, so Windows SmartScreen may warn the first time you run it. Choose **More info › Run anyway**, or build it yourself from source. It needs Windows 10 or 11 (x64).
 
 ## How it works
 
