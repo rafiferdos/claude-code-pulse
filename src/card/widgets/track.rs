@@ -1,13 +1,13 @@
 //! The progress rail with its step dots, the finish flag, and Pip, the pixel
 //! robot that walks from step to step.
 
-use eframe::egui::{Align2, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
 use lucide_icons::Icon as LucideIcon;
 
-use super::{check, hgrad, icon, text, Draw};
+use super::{check, hgrad, icon, Draw};
 use crate::card::anim::{ease_out_back, ease_out_cubic};
 use crate::data::model::Live;
-use crate::card::theme::{font, kind, DONE, PLAN};
+use crate::card::theme::{kind, DONE, PLAN};
 
 /// How far along the plan is, 0..=1: each step owns an equal segment, a
 /// finished step fills its segment and the step being worked on fills half.
@@ -131,21 +131,23 @@ pub fn track(d: &mut Draw, rect: Rect, live: &Live, mood: &Mood, px: f32) -> Pos
         use super::sprites::{draw, Action};
         // Subagents: running ones follow behind, finished ones wait at the flag.
         let mpx = (px * 0.6).max(1.2);
-        let (mut behind, mut waiting) = (0, 0);
-        for (i, (color, prop, live_now, failed)) in mood.agents.iter().enumerate().take(6) {
-            let (x, act, c) = if *live_now {
-                behind += 1;
-                (feet.x - (5.0 * px + 6.0 * mpx) - (behind - 1) as f32 * 10.0 * mpx, Action::Walk, *color)
-            } else {
-                waiting += 1;
-                (at(1.0) - 8.0 * px - (waiting - 1) as f32 * 10.0 * mpx, if *failed { Action::Sad } else { Action::Idle }, if *failed { t.muted_fg } else { *color })
-            };
-            if x > rect.left() - 2.0 {
-                draw(&d.p, mood.mascot, act, Pos2::new(x, rail_y - dot * 0.5), mpx, c, *prop, d.m.now + i as f32 * 0.37, d.m.enabled && d.m.fx.mascot_walk);
+        // Running subagents follow behind; on a narrow card they become a count.
+        let running: Vec<_> = mood.agents.iter().filter(|a| a.2).collect();
+        let room = rect.width() >= 500.0;
+        let mut drawn = 0;
+        for (i, (color, prop, _, _)) in running.iter().enumerate().take(if room { 6 } else { 0 }) {
+            let x = feet.x - (5.0 * px + 6.0 * mpx) - i as f32 * 10.0 * mpx;
+            if x - 6.0 * mpx > rect.left() {
+                draw(&d.p, mood.mascot, Action::Walk, Pos2::new(x, rail_y - dot * 0.5), mpx, *color, *prop, d.m.now + i as f32 * 0.37, d.m.enabled && d.m.fx.mascot_walk);
+                drawn += 1;
             }
         }
-        if mood.agents.len() > 6 {
-            text(&d.p, Pos2::new(rect.left() + 4.0, rect.top() + 6.0), Align2::LEFT_CENTER, &format!("+{} agents", mood.agents.len() - 6), font(10.5, true), t.muted_fg);
+        if running.len() > drawn {
+            let label = format!("+{}", running.len() - drawn);
+            let left = if drawn == 0 { feet.x - 6.0 * px - 28.0 } else { feet.x - (5.0 * px + 6.0 * mpx) - drawn as f32 * 10.0 * mpx - 12.0 };
+            if left > rect.left() {
+                super::badge(&d.p, Pos2::new(left, rail_y - dot - 8.0), &label, t.fg, t.muted);
+            }
         }
         draw(&d.p, mood.mascot, mood.action, feet, px, mood.color, super::sprites::Prop::None, d.m.now, d.m.enabled && d.m.fx.mascot_walk);
         return feet;

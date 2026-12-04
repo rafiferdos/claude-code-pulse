@@ -649,8 +649,8 @@ pub mod presets {
         set([
             t(h, vec![]),
             t(h, vec![one(px(34.0), LimitsCompact)]),
-            t(h, vec![framed(FILL, &[(Waiting, 1.0), (Limits, 1.0)])]),
-            t(h, vec![framed(FILL, &[(Waiting, 1.0), (Limits, 1.0), (FocusTime, 1.0)])]),
+            t(h, vec![framed(px(96.0), &[(Limits, 1.0), (FocusTime, 1.0)])]),
+            t(h, vec![framed(px(100.0), &[(Limits, 1.0), (FocusTime, 1.0), (LimitForecast, 1.2)])]),
         ])
     }
 

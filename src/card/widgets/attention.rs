@@ -52,8 +52,9 @@ fn button(d: &mut Draw, left: Pos2, h: f32, key: &str, glyph: LucideIcon, label_
     let hover = d.m.spring(&format!("btn-{key}"), if response.hovered() { 1.0 } else { 0.0 }, 400.0);
     let fg = match fill {
         Some(c) => {
-            d.p.rect_filled(rect, CornerRadius::same(R_MD), mix(c, Color32::WHITE, 0.12 * hover));
-            if d.t.dark { mix(c, Color32::BLACK, 0.82) } else { Color32::WHITE }
+            let lift = if d.t.dark { Color32::BLACK } else { Color32::WHITE };
+            d.p.rect_filled(rect, CornerRadius::same(R_MD), mix(c, lift, 0.12 * hover));
+            d.t.surface
         }
         None => {
             d.p.rect_filled(rect, CornerRadius::same(R_MD), d.t.muted.gamma_multiply(0.6 + 0.4 * hover));
@@ -80,7 +81,7 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     } else if d.t.dark {
         WARN
     } else {
-        mix(WARN, Color32::BLACK, 0.38)
+        crate::card::theme::hex(0xB45309)
     };
     let (kicker, glyph) = if question {
         ("CLAUDE HAS A QUESTION", LucideIcon::MessageCircleQuestion)
@@ -91,11 +92,19 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     } else {
         ("WAITING FOR YOU", LucideIcon::Hand)
     };
-    let headline = match ask {
-        Some(a) if details || question => a.headline.clone(),
-        Some(a) => format!("Allow {}?", a.tool),
-        None if !s.detail.is_empty() => s.detail.clone(),
-        None => s.status.label().to_string(),
+    // The headline is the ask itself; the description, if any, goes under it.
+    let (headline, sub) = match ask {
+        Some(a) if question => (a.headline.clone(), String::new()),
+        Some(a) if !details => (format!("Allow {}?", a.tool), String::new()),
+        Some(a) if a.tool == "Bash" || a.tool == "PowerShell" => {
+            let first = a.lines.first().map(String::as_str).unwrap_or("");
+            let head: Vec<&str> = first.split_whitespace().filter(|w| !w.starts_with('-') && *w != "\\").take(2).collect();
+            if head.is_empty() { (format!("{}?", a.headline), String::new()) } else { (format!("Run {}?", head.join(" ")), if a.headline == "Run a command" { String::new() } else { a.headline.clone() }) }
+        }
+        Some(a) if a.tool == "ExitPlanMode" => (a.headline.clone(), String::new()),
+        Some(a) => (format!("{}?", a.headline.trim_end_matches('?')), String::new()),
+        None if !s.detail.is_empty() => (s.detail.clone(), String::new()),
+        None => (s.status.label().to_string(), String::new()),
     };
     let lines: Vec<String> = if details { ask.map(|a| a.lines.clone()).unwrap_or_default() } else { Vec::new() };
     let options: Vec<String> = if details { ask.map(|a| a.options.clone()).unwrap_or_default() } else { Vec::new() };
@@ -114,7 +123,7 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     }
 
     let mut top = area.top() + 24.0;
-    let actions_h = if compact { 26.0 } else { 32.0 };
+    let actions_h = if compact { 28.0 } else { 36.0 };
     let bottom = area.bottom() - actions_h - 6.0;
 
     // With room to spare, the character stands at the side, waving for you.
@@ -123,7 +132,7 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     let area_full = area;
     let area = if stage { Rect::from_min_max(area.min, Pos2::new(area.right() - 14.0 * cpx - 24.0, area.bottom())) } else { area };
     if stage {
-        let feet = Pos2::new(area_full.right() - 8.0 * cpx, area_full.bottom() - 52.0);
+        let feet = Pos2::new(area_full.right() - 8.0 * cpx, (area_full.center().y + 6.0 * cpx).min(bottom - 8.0));
         d.p.rect_filled(Rect::from_center_size(Pos2::new(feet.x, feet.y + 1.0), Vec2::new(11.0 * cpx, 2.0)), CornerRadius::same(1), d.t.muted);
         let moving = d.m.enabled && d.m.fx.mascot_walk;
         super::sprites::draw(&d.p, d.mascot_or_robot(), super::sprites::Action::Alert, feet, cpx, color, super::sprites::Prop::None, d.m.now, moving);
@@ -133,7 +142,12 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
     let size = if compact { title_size } else { title_size * 1.08 };
     let rows = if compact || expanded { 1 } else { 2 };
     let r = para(d, Pos2::new(area.left(), top), &headline, font(size, true), d.t.fg, area.width(), rows);
-    top = r.bottom() + 6.0;
+    top = r.bottom() + 4.0;
+    if !sub.is_empty() && !compact {
+        let r = para(d, Pos2::new(area.left(), top), &sub, font(13.5, false), d.t.fg.gamma_multiply(0.8), area.width(), 1);
+        top = r.bottom() + 4.0;
+    }
+    top += 2.0;
 
     // Where it runs.
     if !compact && !expanded {
@@ -176,24 +190,27 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
         if !options.is_empty() && ly + 24.0 <= well.bottom() + 2.0 {
             let mut x = well.left() + 12.0;
             for (i, opt) in options.iter().enumerate() {
-                let tag = format!("{}  {opt}", i + 1);
-                let w = text_width(&d.p, &tag, font(12.0, true)) + 18.0;
+                // Plain numbered answers: they're answered where Claude runs, not here.
+                let num = format!("{}.", i + 1);
+                let w = text_width(&d.p, &num, font(12.5, true)) + text_width(&d.p, opt, font(12.5, false)) + 26.0;
                 if x + w > well.right() - 8.0 {
                     clipped = true;
                     break;
                 }
-                let chip = Rect::from_min_size(Pos2::new(x, ly + 1.0), Vec2::new(w, 22.0));
-                d.p.rect_filled(chip, CornerRadius::same(11), d.t.muted);
-                text(&d.p, chip.center(), Align2::CENTER_CENTER, &tag, font(12.0, true), d.t.fg);
-                x = chip.right() + 6.0;
+                let n = text(&d.p, Pos2::new(x, ly + 11.0), Align2::LEFT_CENTER, &num, font(12.5, true), color);
+                text(&d.p, Pos2::new(n.right() + 5.0, ly + 11.0), Align2::LEFT_CENTER, opt, font(12.5, false), d.t.fg);
+                x += w;
             }
         }
     }
 
-    // Actions follow the request; whatever room is left says where the work stands.
-    let ay = if compact { area.bottom() - actions_h / 2.0 } else { (top + actions_h / 2.0).min(area.bottom() - actions_h / 2.0) };
+    // Actions sit at the bottom; the room above them says where the work stands.
+    let ay = area.bottom() - actions_h / 2.0;
+    if !compact && ay - actions_h / 2.0 - 12.0 - top >= 40.0 {
+        context(d, Rect::from_min_max(Pos2::new(area.left(), ay - actions_h / 2.0 - 52.0), Pos2::new(area_full.right(), ay - actions_h / 2.0 - 10.0)), s);
+    }
     let open_label = format!("{} in {}", if question { "Answer" } else { "Open" }, source_name(s.source));
-    let (open, hit_open) = button(d, Pos2::new(area.left(), ay), actions_h, "open", LucideIcon::SquareArrowOutUpRight, &open_label, Some(color));
+    let (open, hit_open) = button(d, Pos2::new(area.left(), ay), actions_h, "open", LucideIcon::SquareArrowOutUpRight, &open_label, Some(d.t.fg));
     let mut act = hit_open.then_some(Act::Open);
     if !compact {
         let (snooze, hit) = button(d, Pos2::new(open.right() + 8.0, ay), actions_h, "snooze", LucideIcon::BellOff, "Snooze 5m", None);
@@ -206,10 +223,6 @@ pub fn page(d: &mut Draw, area: Rect, s: &Session, title_size: f32, compact: boo
                 act = Some(Act::Expand);
             }
         }
-    }
-    let foot = ay + actions_h / 2.0 + 14.0;
-    if !compact && area.bottom() - foot >= 40.0 {
-        context(d, Rect::from_min_max(Pos2::new(area.left(), area.bottom() - 40.0), area_full.max), s);
     }
     act
 }

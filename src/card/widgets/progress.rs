@@ -15,7 +15,7 @@ pub fn height(style: ProgressStyle, track_h: f32) -> f32 {
     match style {
         ProgressStyle::Track => track_h,
         ProgressStyle::Segments => 12.0,
-        ProgressStyle::Ring => 46.0,
+        ProgressStyle::Ring => (track_h * 1.4).max(46.0),
         ProgressStyle::Chips => 26.0,
         ProgressStyle::Line => 4.0,
         ProgressStyle::Percent => 30.0,
@@ -103,8 +103,15 @@ pub fn ring(d: &mut Draw, rect: Rect, live: &Live) {
     let w = (r * 0.2).max(3.0);
     d.p.circle_stroke(c, r, Stroke::new(w, d.t.muted));
     let start = -std::f32::consts::FRAC_PI_2;
-    if f > 0.002 {
-        arc(&d.p, c, r, start, start + f * std::f32::consts::TAU, Stroke::new(w, d.accent));
+    // Done steps in full colour, the step in progress fainter, so the ring
+    // agrees with the "2 of 5 done" beside it.
+    let n_steps = live.steps.len().max(1) as f32;
+    let done = if live.steps.is_empty() { f } else { live.done_count() as f32 / n_steps };
+    if f > done + 0.002 {
+        arc(&d.p, c, r, start, start + f * std::f32::consts::TAU, Stroke::new(w, d.accent.gamma_multiply(0.35)));
+    }
+    if done > 0.002 {
+        arc(&d.p, c, r, start, start + done * std::f32::consts::TAU, Stroke::new(w, d.accent));
     }
     let n = live.steps.len();
     for i in 0..n {
@@ -112,7 +119,8 @@ pub fn ring(d: &mut Draw, rect: Rect, live: &Live) {
         let dir = Vec2::new(a.cos(), a.sin());
         d.p.line_segment([c + dir * (r - w), c + dir * (r + w)], Stroke::new(1.5, d.t.surface));
     }
-    text(&d.p, c, Align2::CENTER_CENTER, &format!("{:.0}%", f * 100.0), font(r * 0.5, true), d.t.fg);
+    let middle = if live.steps.is_empty() { format!("{:.0}%", f * 100.0) } else { format!("{}/{}", live.done_count(), live.steps.len()) };
+    text(&d.p, c, Align2::CENTER_CENTER, &middle, font(r * 0.5, true), d.t.fg);
     // The hero already names the current step; this says what's done and what's next.
     let x = c.x + r + 12.0;
     let (done_line, next_line) = done_and_next(live);

@@ -31,10 +31,15 @@ pub fn now(d: &mut Draw, r: Rect, live: &Live) {
         let fade = [1.0, 0.55, 0.32][i];
         let mut p = d.p.clone();
         p.multiply_opacity(fade);
-        icon(&p, Pos2::new(x + 7.0, y), glyph, 13.0, color);
         let took = if a.is_live { duration(now_ms().saturating_sub(a.at)) } else { duration(a.ms) };
         let parts = [(a.verb.as_str(), font(12.5, true), if i == 0 { color } else { d.t.fg }), (" ", font(12.5, false), d.t.fg), (a.target.as_str(), font(12.5, false), d.t.fg), ("  ", font(12.0, false), d.t.fg), (took.as_str(), font(11.5, false), d.t.muted_fg)];
         let room = if i == 0 { (r.right() - x - 20.0).min(r.width() * 0.6) } else { r.right() - x - 20.0 };
+        // Older calls show whole or not at all.
+        let need: f32 = parts.iter().map(|(t, f, _)| super::text_width(&d.p, t, f.clone())).sum();
+        if i > 0 && need > room {
+            break;
+        }
+        icon(&p, Pos2::new(x + 7.0, y), glyph, 13.0, color);
         let rect = runs(&p, Pos2::new(x + 18.0, y - 8.0), &parts, room);
         x = rect.right() + 16.0;
         shown += 1;

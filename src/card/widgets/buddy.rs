@@ -40,7 +40,8 @@ pub fn buddy(d: &mut Draw, r: Rect, live: &Live, who: Mascot, action: Action, co
     // Speech bubble to the right of the head.
     let left = feet.x + 7.5 * px;
     let (main, sub) = saying(live, action);
-    let w = (r.right() - left - 4.0).min(420.0);
+    let tw = super::text_width(&d.p, &main, font(13.5, true)).max(super::text_width(&d.p, &sub, font(11.5, false)));
+    let w = (r.right() - left - 4.0).min(tw + 28.0);
     if w < 60.0 {
         return;
     }
@@ -105,7 +106,7 @@ pub fn squad(d: &mut Draw, r: Rect, live: &Live, who: Mascot) {
         let (state, sc) = if a.is_failed {
             ("failed".to_string(), d.t.destructive)
         } else if a.is_live {
-            (span_secs(end.saturating_sub(a.start_time) / 1000), c)
+            (span_secs(end.saturating_sub(a.start_time) / 1000), d.t.muted_fg)
         } else {
             ("done".to_string(), DONE)
         };

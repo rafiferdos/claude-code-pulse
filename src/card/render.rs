@@ -28,9 +28,9 @@ pub struct Scale {
 pub fn scale(tier: TierId) -> Scale {
     match tier {
         TierId::Compact => Scale { pad: 10.0, gap: 6.0, track_h: 38.0, pip_px: 2.0, title: 15.0, clock: 24.0 },
-        TierId::Small => Scale { pad: 14.0, gap: 10.0, track_h: 44.0, pip_px: 2.0, title: 18.0, clock: 34.0 },
-        TierId::Medium => Scale { pad: 16.0, gap: 12.0, track_h: 54.0, pip_px: 3.0, title: 21.0, clock: 42.0 },
-        TierId::Large => Scale { pad: 18.0, gap: 12.0, track_h: 58.0, pip_px: 3.0, title: 24.0, clock: 50.0 },
+        TierId::Small => Scale { pad: 14.0, gap: 10.0, track_h: 44.0, pip_px: 2.0, title: 18.0, clock: 30.0 },
+        TierId::Medium => Scale { pad: 16.0, gap: 12.0, track_h: 54.0, pip_px: 3.0, title: 22.0, clock: 34.0 },
+        TierId::Large => Scale { pad: 18.0, gap: 12.0, track_h: 58.0, pip_px: 3.0, title: 26.0, clock: 40.0 },
     }
 }
 
@@ -301,7 +301,7 @@ fn hero(d: &mut Draw, area: &mut Rect, v: &View, live: &Live, s: &Scale) {
                 _ => format!("Step {} of {n}", (current + 1).min(n)),
             },
         };
-        let kicker_color = session.filter(|x| x.needs_you()).map_or(accent, |x| status_color(x.status, d));
+        let kicker_color = session.filter(|x| x.needs_you()).map_or(d.t.muted_fg, |x| status_color(x.status, d));
         let mut x = hero.left();
         if let Some(sess) = session {
             super::widgets::icon(&d.p, Pos2::new(x + 6.0, y + 8.0), source_icon(sess.source), 12.0, d.t.muted_fg);

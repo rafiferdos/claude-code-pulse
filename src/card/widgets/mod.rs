@@ -88,6 +88,9 @@ pub fn panel(d: &mut Draw, rect: Rect, title: &str, glyph: LucideIcon, aside: Op
     let t = d.t;
     let fill = if t.dark { mix(t.surface, t.muted, 0.55) } else { mix(t.surface, t.muted, 0.9) };
     d.p.rect_filled(rect, CornerRadius::same(R_MD + 2), fill);
+    if !t.dark {
+        d.p.rect_stroke(rect, CornerRadius::same(R_MD + 2), Stroke::new(1.0, t.well), egui::StrokeKind::Inside);
+    }
     let head_y = rect.top() + 14.0;
     icon(&d.p, Pos2::new(rect.left() + 17.0, head_y), glyph, 12.0, t.muted_fg);
     label(&d.p, rect.left() + 27.0, head_y, title, font(11.5, true), t.muted_fg, rect.width() - 80.0);
