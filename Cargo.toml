@@ -1,0 +1,70 @@
+[package]
+name = "claude-pulse"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+description = "Pulse for Claude Code: a live, always-on-top progress widget for every Claude Code session on Windows"
+repository = "https://github.com/rafiferdos/claude-code-pulse"
+readme = "README.md"
+keywords = ["claude-code", "claude", "widget", "windows", "productivity"]
+categories = ["development-tools", "gui"]
+
+[package.metadata.winresource]
+ProductName = "Pulse for Claude Code"
+FileDescription = "Pulse for Claude Code"
+OriginalFilename = "claude-pulse.exe"
+InternalName = "ClaudePulse"
+Comments = "https://github.com/rafiferdos/claude-code-pulse"
+LegalCopyright = "Copyright (C) 2026 rafiferdos and contributors; portions Copyright (C) 2026 Code Zeno Pty Ltd"
+
+[dependencies]
+ureq = { version = "3.5", default-features = false, features = ["native-tls-no-default", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+eframe = { version = "0.36", default-features = false, features = ["glow"] }
+lucide-icons = "1.30"
+raw-window-handle = "0.6"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_Security",
+    "Win32_System_SystemInformation",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
+    "Win32_Storage_FileSystem",
+]
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+epaint_default_fonts = "0.36"
+heck = "0.5"
+lucide-icons = "1.30"
+oxifont-subset = "0.2.2"
+proc-macro2 = "1"
+winresource = "0.1.31"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

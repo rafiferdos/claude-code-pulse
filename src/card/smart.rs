@@ -1,0 +1,353 @@
+//! How the card behaves around other windows: z-order modes, stepping aside
+//! for fullscreen apps, dodging what you're working on, popping over when a
+//! session needs you, see-through on Ctrl + hover, and dimming when idle.
+
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LBUTTON};
+use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GUITHREADINFO, GWL_EXSTYLE, HWND_BOTTOM,
+    HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+};
+
+use crate::config::{Config, FullscreenMode, WindowMode};
+
+/// Where the card sits in the z-order right now; read by the window
+/// procedure, which keeps a desktop-mode card at the bottom.
+pub static PIN_BOTTOM: AtomicBool = AtomicBool::new(false);
+/// Alpha the card should have (0..=255), for the window procedure's repaints.
+pub static ALPHA: AtomicI32 = AtomicI32::new(255);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Top,
+    Normal,
+    Bottom,
+}
+
+/// What the window should look like this moment.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Wanted {
+    pub layer: Layer,
+    pub alpha: u8,
+    pub click_through: bool,
+    /// Top-left to move to instead of home, when dodging.
+    pub dodge_to: Option<[i32; 2]>,
+}
+
+fn intersects(a: [i32; 4], b: &RECT) -> bool {
+    a[0] < b.right && b.left < a[0] + a[2] && a[1] < b.bottom && b.top < a[1] + a[3]
+}
+
+/// Somewhere in `work` for a card shaped like `home` that touches none of
+/// `obstacles`, as close to home as possible; `None` when home is clear (or
+/// nowhere is).
+pub fn dodge_target(home: [i32; 4], work: RECT, obstacles: &[RECT]) -> Option<[i32; 2]> {
+    if !obstacles.iter().any(|o| intersects(home, o)) {
+        return None;
+    }
+    let [hx, hy, w, h] = home;
+    let m = 14;
+    let (l, t, r, b) = (work.left + m, work.top + m, work.right - w - m, work.bottom - h - m);
+    let mut candidates = vec![[l, t], [r, t], [l, b], [r, b], [hx, t], [hx, b], [l, hy], [r, hy]];
+    // Just past each obstacle, above/below/left/right of it.
+    for o in obstacles {
+        candidates.extend([[hx, o.top - h - 8], [hx, o.bottom + 8], [o.left - w - 8, hy], [o.right + 8, hy]]);
+    }
+    candidates
+        .into_iter()
+        .filter(|[x, y]| *x >= work.left && *y >= work.top && x + w <= work.right && y + h <= work.bottom)
+        .filter(|[x, y]| !obstacles.iter().any(|o| intersects([*x, *y, w, h], o)))
+        .min_by_key(|[x, y]| (x - hx).pow(2) + (y - hy).pow(2))
+}
+
+/// A window that covers its whole monitor, other than the desktop and the card.
+pub fn covers_monitor(win: RECT, monitor: RECT) -> bool {
+    win.left <= monitor.left && win.top <= monitor.top && win.right >= monitor.right && win.bottom >= monitor.bottom
+}
+
+fn notification_state() -> i32 {
+    unsafe { SHQueryUserNotificationState().map(|s| s.0).unwrap_or(0) }
+}
+
+/// A game, video or presentation fills the screen the card is on.
+pub fn fullscreen_app(card: HWND) -> bool {
+    let state = notification_state();
+    if state == QUNS_RUNNING_D3D_FULL_SCREEN.0 || state == QUNS_PRESENTATION_MODE.0 {
+        return true;
+    }
+    let Some(fg) = crate::win::foreground() else { return false };
+    if fg == card {
+        return false;
+    }
+    let class = crate::win::class_name(fg);
+    if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        return false;
+    }
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(fg, &mut r) }.is_err() {
+        return false;
+    }
+    let monitor = crate::win::monitor_full(card);
+    let same_monitor = crate::win::monitor_full(fg) == monitor;
+    same_monitor && (covers_monitor(r, monitor) || state == QUNS_BUSY.0 && covers_monitor(r, monitor))
+}
+
+/// Do Not Disturb, a presentation or a fullscreen game.
+pub fn quiet_time() -> bool {
+    let s = notification_state();
+    s == QUNS_QUIET_TIME.0 || s == QUNS_PRESENTATION_MODE.0 || s == QUNS_RUNNING_D3D_FULL_SCREEN.0
+}
+
+/// The text cursor of the foreground app, in screen coordinates.
+fn caret() -> Option<RECT> {
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(0, &mut info).ok()? };
+    if info.hwndCaret.is_invalid() {
+        return None;
+    }
+    let r = info.rcCaret;
+    let mut tl = POINT { x: r.left, y: r.top };
+    let mut br = POINT { x: r.right, y: r.bottom };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(info.hwndCaret, &mut tl);
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(info.hwndCaret, &mut br);
+    }
+    Some(RECT { left: tl.x - 6, top: tl.y - 4, right: br.x.max(tl.x + 2) + 6, bottom: br.y + 4 })
+}
+
+/// The focused control's bounds, from UI Automation on its own thread (a hung
+/// app can stall these calls; the card must never wait on them).
+#[derive(Clone, Default)]
+pub struct Focus {
+    latest: Arc<Mutex<Option<(RECT, Instant)>>>,
+    wanted: Arc<AtomicBool>,
+}
+
+impl Focus {
+    pub fn start() -> Self {
+        let focus = Focus::default();
+        let (latest, wanted) = (focus.latest.clone(), focus.wanted.clone());
+        let _ = std::thread::Builder::new().name("pulse-focus".into()).spawn(move || {
+            use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+            use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let Ok(automation) = (unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }) else { return };
+            loop {
+                std::thread::sleep(Duration::from_millis(250));
+                if !wanted.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let rect = unsafe { automation.GetFocusedElement().and_then(|e| e.CurrentBoundingRectangle()) };
+                *latest.lock().unwrap() = rect.ok().map(|r| (r, Instant::now()));
+            }
+        });
+        focus
+    }
+
+    pub fn want(&self, on: bool) {
+        self.wanted.store(on, Ordering::Relaxed);
+    }
+
+    fn rect(&self) -> Option<RECT> {
+        self.latest.lock().unwrap().filter(|(_, at)| at.elapsed() < Duration::from_secs(1)).map(|(r, _)| r)
+    }
+}
+
+/// The smart state carried between checks.
+pub struct Smart {
+    pub focus: Focus,
+    pub peek_until: Option<Instant>,
+    pub raise_until: Option<Instant>,
+    clear_since: Option<Instant>,
+    dodged: Option<[i32; 2]>,
+    applied: Option<Wanted>,
+    layered: bool,
+}
+
+pub struct Inputs<'a> {
+    pub config: &'a Config,
+    pub home: Option<[i32; 4]>,
+    pub hovered: bool,
+    pub needs_you: bool,
+    pub idle_for: Duration,
+    pub dragging: bool,
+}
+
+impl Smart {
+    pub fn new() -> Self {
+        Self { focus: Focus::start(), peek_until: None, raise_until: None, clear_since: None, dodged: None, applied: None, layered: false }
+    }
+
+    /// The person moved the card: wherever it is now is clear by definition.
+    pub fn forget_dodge(&mut self) {
+        self.dodged = None;
+        self.clear_since = None;
+    }
+
+    pub fn peek(&mut self) {
+        self.peek_until = Some(Instant::now() + Duration::from_secs(5));
+    }
+
+    /// Pops the card over everything for a while (a session needs you).
+    pub fn raise(&mut self, config: &Config) {
+        if config.smart.pop_over && !(config.smart.respect_quiet && quiet_time()) {
+            self.raise_until = Some(Instant::now() + Duration::from_secs(8));
+        }
+    }
+
+    pub fn decide(&mut self, hwnd: HWND, i: &Inputs) -> Wanted {
+        let c = i.config;
+        let now = Instant::now();
+        let peeking = self.peek_until.is_some_and(|t| t > now);
+        let raised = self.raise_until.is_some_and(|t| t > now) || (i.needs_you && self.raise_until.is_some());
+        let mut layer = match c.card.window_mode {
+            WindowMode::OnTop => Layer::Top,
+            WindowMode::Normal => Layer::Normal,
+            WindowMode::Desktop => Layer::Bottom,
+        };
+        let mut alpha = (c.card.opacity.clamp(0.3, 1.0) * 255.0) as u8;
+        let mut click_through = false;
+
+        let fullscreen = c.smart.fullscreen != FullscreenMode::Off && fullscreen_app(hwnd);
+        if fullscreen && !raised && !peeking {
+            layer = Layer::Bottom;
+            if c.smart.fullscreen == FullscreenMode::Hide {
+                alpha = 0;
+                click_through = true;
+            }
+        }
+        if raised || peeking {
+            layer = Layer::Top;
+            alpha = 255;
+        }
+        if c.smart.auto_dim && !i.hovered && !raised && i.idle_for > Duration::from_secs(120) {
+            alpha = (alpha as f32 * 0.6) as u8;
+        }
+        let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+        if c.smart.see_through && i.hovered && ctrl {
+            alpha = 48;
+            click_through = true;
+        }
+
+        // Dodge: the caret, a small focused control, or a drag passing under the card.
+        self.focus.want(c.smart.dodge);
+        let mut dodge_to = None;
+        if let (true, Some(home), false) = (c.smart.dodge, i.home, i.dragging || i.hovered && !ctrl) {
+            let work = crate::win::work_at([home[0] + home[2] / 2, home[1] + home[3] / 2]);
+            let work_area = ((work.right - work.left) * (work.bottom - work.top)).max(1) as i64;
+            let mut obstacles: Vec<RECT> = Vec::new();
+            if crate::win::foreground() != Some(hwnd) {
+                obstacles.extend(caret());
+                if let Some(f) = self.focus.rect() {
+                    let area = ((f.right - f.left) as i64) * ((f.bottom - f.top) as i64);
+                    // A whole editor or page being "focused" says nothing about where you look.
+                    if area > 0 && area < work_area / 5 {
+                        obstacles.push(f);
+                    }
+                }
+                let lbutton = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+                if lbutton {
+                    if let Some([x, y]) = crate::win::cursor() {
+                        obstacles.push(RECT { left: x - 20, top: y - 20, right: x + 20, bottom: y + 20 });
+                    }
+                }
+            }
+            let target = dodge_target(home, work, &obstacles);
+            match (target, self.dodged) {
+                (Some(t), _) => {
+                    self.dodged = Some(t);
+                    self.clear_since = None;
+                }
+                (None, Some(old)) => {
+                    // Stay out of the way until the spot has been clear for 2 s.
+                    let still_blocked = obstacles.iter().any(|o| intersects([old[0], old[1], home[2], home[3]], o));
+                    if still_blocked {
+                        self.clear_since = None;
+                    }
+                    let since = *self.clear_since.get_or_insert(now);
+                    if since.elapsed() > Duration::from_secs(2) {
+                        self.dodged = None;
+                    }
+                }
+                (None, None) => {}
+            }
+            dodge_to = self.dodged;
+        } else if !c.smart.dodge {
+            self.dodged = None;
+        } else {
+            dodge_to = self.dodged;
+        }
+        Wanted { layer, alpha, click_through, dodge_to }
+    }
+
+    /// Applies what changed.
+    pub fn apply(&mut self, hwnd: HWND, w: Wanted) {
+        let old = self.applied;
+        if old.map(|o| o.layer) != Some(w.layer) {
+            PIN_BOTTOM.store(w.layer == Layer::Bottom, Ordering::Relaxed);
+            let after = match w.layer {
+                Layer::Top => HWND_TOPMOST,
+                Layer::Normal => HWND_NOTOPMOST,
+                Layer::Bottom => HWND_BOTTOM,
+            };
+            unsafe {
+                if w.layer == Layer::Bottom {
+                    let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        if old.map(|o| (o.alpha, o.click_through)) != Some((w.alpha, w.click_through)) {
+            ALPHA.store(w.alpha as i32, Ordering::Relaxed);
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let mut next = style | WS_EX_LAYERED.0 as isize;
+                if w.click_through {
+                    next |= WS_EX_TRANSPARENT.0 as isize;
+                } else {
+                    next &= !(WS_EX_TRANSPARENT.0 as isize);
+                }
+                if next != style || !self.layered {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                    self.layered = true;
+                }
+                let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), w.alpha, LWA_ALPHA);
+            }
+        }
+        self.applied = Some(w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORK: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+
+    #[test]
+    fn stays_home_when_clear_and_moves_the_least_when_not() {
+        let home = [1440, 820, 460, 200];
+        assert_eq!(dodge_target(home, WORK, &[RECT { left: 10, top: 10, right: 40, bottom: 30 }]), None);
+        let caret = RECT { left: 1500, top: 900, right: 1504, bottom: 920 };
+        let to = dodge_target(home, WORK, &[caret]).expect("somewhere to go");
+        assert!(!intersects([to[0], to[1], 460, 200], &caret));
+        assert!(to[0] + 460 <= WORK.right && to[1] >= WORK.top);
+        // The nearest free spot: straight up past the caret, not across the screen.
+        assert_eq!(to, [1440, 900 - 200 - 8 - 4 + 4]);
+    }
+
+    #[test]
+    fn fullscreen_means_covering_the_monitor() {
+        let mon = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(covers_monitor(RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, mon));
+        assert!(covers_monitor(RECT { left: -8, top: -8, right: 1928, bottom: 1088 }, mon));
+        assert!(!covers_monitor(RECT { left: 0, top: 0, right: 1920, bottom: 1040 }, mon), "a maximized window leaves the taskbar");
+    }
+}

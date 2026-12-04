@@ -1,0 +1,111 @@
+# Pulse for Claude Code: a live progress widget for Windows
+
+**Pulse** is a small floating card that shows what every Claude Code session on your PC is doing right now. It covers sessions in the terminal, in your editor and in the Claude desktop app, and it pops up when one of them needs you. It shows:
+
+- the plan step it's on;
+- the tool it's running;
+- how long the turn has taken;
+- context use, tokens and files changed;
+- subagents;
+- your plan usage limits.
+
+When nothing is running, it turns into a dashboard of your Claude Code activity.
+
+![Pulse card showing a Claude Code session on step 3 of 5, with plan, activity and subagents](docs/images/card-large.png)
+
+It runs locally and needs no setup. Pulse reads the files Claude Code already writes on your machine. It doesn't need an API key, a hook or a plugin to get started, and it never sends your prompts or code anywhere.
+
+## Features
+
+### Works now (v0.1)
+
+- **Every session, one card.** Pulse finds Claude Code sessions from the terminal (`claude`), IDE extensions and the Claude desktop app. Each one is labelled with where it runs.
+- **Shift + scroll to switch sessions.** A horizontal scroll or the hover arrows work too. With several sessions, an overview page lists them all.
+- **Follows what matters.** The card jumps to the session that needs your permission or just started working. It stays put once you've picked a page yourself.
+- **Accurate progress.** Each plan step sits at its true fraction, and the marker lands exactly on the finish flag when the plan is done. Alternative styles are available from the right-click menu: segments, ring, step chips, thin line, percent, or none.
+- **Resizable, adaptive layout.** Compact, Small, Medium and Large sizes each have their own layout. Drag any edge to resize.
+- **Idle dashboard.** When no session runs, the card shows:
+  - today's prompts, tool calls, active time, tokens, lines changed and API-equivalent cost;
+  - 30-day activity and the hours you work most;
+  - recent sessions, top projects and model mix;
+  - your streak and plan usage with reset times.
+- **Tray app and global hotkeys:**
+
+  | Hotkey | Action |
+  |---|---|
+  | `Win+Alt+P` | Show or hide the card |
+  | `Win+Alt+]` / `Win+Alt+[` | Next or previous session |
+  | `Win+Alt+O` | Cycle the window mode |
+  | `Win+Alt+Space` | Peek: bring the card over everything for 5 seconds |
+
+- **Window modes.** The card can stay always on top or behave as a normal window. Use the toolbar, the tray menu or the hotkey.
+- **Light, dark or system theme,** and animations can be turned off.
+
+### Coming next
+
+- **A Settings window with a visual layout editor.** You'll pick exactly which components each size shows. Until then, settings live in `%APPDATA%\ClaudePulse\config.json`, and the card picks up changes as soon as you save.
+- **Desktop-widget mode,** where the card sits under all windows.
+- **Smart behaviour.** These are built but still being tested:
+  - moving out of the way of your text cursor;
+  - stepping aside for fullscreen apps;
+  - popping over when a session needs you;
+  - Ctrl + hover to see and click through the card.
+- **Opt-in hooks** for instant permission alerts from terminal sessions.
+- **A signed release download.**
+
+| Small | Idle dashboard (light) |
+|---|---|
+| ![Small card](docs/images/card-small.png) | ![Idle dashboard with activity, busy hours, usage and recent sessions](docs/images/idle-light.png) |
+
+## Install
+
+Release downloads are coming soon. For now, build from source (see below) and run `claude-pulse.exe`. A tray icon appears, and the card shows up when a working session goes into the background. Pulse starts with Windows by default; to stop that, set `"start_with_windows": false` under `launch` in the config file. It needs Windows 10 or 11 (x64).
+
+## How it works
+
+Pulse reads these sources, all on your PC:
+
+| Source | Used for |
+|---|---|
+| `~/.claude/sessions/*.json` | Which Claude Code sessions are running, and where |
+| `~/.claude/projects/**/*.jsonl` | Plan steps, tool calls, timings, tokens and context, read incrementally. Only tool names and file *base names* are shown. |
+| Claude desktop app session records | Titles and "needs your input" state for desktop sessions |
+| Claude Code hook records (optional) | Instant permission alerts for terminal sessions |
+| Your Claude login | Plan usage limits, polled every few minutes. You can switch this off. |
+
+History statistics are computed in a low-priority background thread and cached in `%APPDATA%\ClaudePulse`.
+
+## FAQ
+
+**How do I see Claude Code progress while the terminal is minimized?**
+Run Pulse. When you switch away from a window where Claude Code is working, the card appears after a few seconds and shows the live step, tool and elapsed time.
+
+**Can it show my Claude usage limits?**
+Yes. The 5-hour and weekly limits appear with their reset times, on the idle dashboard and as an optional component on the live card.
+
+**Does it work with the Claude desktop app?**
+Yes. Desktop-app sessions are detected next to terminal ones and marked with a window icon.
+
+**Does it use tokens or call the model?**
+No. Pulse only reads local files. The one network call is the optional usage-limit check.
+
+## Build from source
+
+```sh
+git clone https://github.com/rafiferdos/claude-code-pulse
+cd claude-code-pulse
+cargo build --release
+# target/release/claude-pulse.exe
+```
+
+To try it with made-up sessions, set `PULSE_FIXTURE=demo` (or `idle`) and run `claude-pulse.exe --card --asked`.
+
+## Credits
+
+Pulse grew out of a progress card built for [Claude Code Taskbar Expanded](https://github.com/Abhisek571/Claude-Code-Taskbar-Expanded), itself based on [Claude Code Usage Monitor](https://github.com/CodeZeno/Claude-Code-Usage-Monitor) by Code Zeno (MIT). Its build setup and parts of the native window code come from there. Icons are from [Lucide](https://lucide.dev).
+
+Pulse is not affiliated with Anthropic. Claude and Claude Code are trademarks of Anthropic.
+
+## License
+
+MIT

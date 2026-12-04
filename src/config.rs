@@ -1,0 +1,393 @@
+//! Everything the person can change, in `%APPDATA%\ClaudePulse\config.json`.
+//! Every process reads it; the settings window writes it and the card and
+//! agent pick changes up within half a second.
+
+use serde::{Deserialize, Serialize};
+
+use crate::layout::model::Layouts;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMode {
+    /// Above every other window.
+    #[default]
+    OnTop,
+    /// A regular window: others can cover it.
+    Normal,
+    /// Sits on the desktop below every window, like a desktop widget.
+    Desktop,
+}
+
+impl WindowMode {
+    pub const ALL: [WindowMode; 3] = [WindowMode::OnTop, WindowMode::Normal, WindowMode::Desktop];
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowMode::OnTop => "Always on top",
+            WindowMode::Normal => "Normal window",
+            WindowMode::Desktop => "Desktop widget",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            WindowMode::OnTop => WindowMode::Normal,
+            WindowMode::Normal => WindowMode::Desktop,
+            WindowMode::Desktop => WindowMode::OnTop,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+    #[default]
+    Solid,
+    /// Windows 11 acrylic behind a translucent card.
+    Acrylic,
+    /// Windows 11 Mica (tinted by the wallpaper).
+    Mica,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardPrefs {
+    /// Physical-pixel rect of the card's home position.
+    pub rect: Option<[i32; 4]>,
+    pub pinned: bool,
+    pub window_mode: WindowMode,
+    pub theme: ThemeChoice,
+    pub backdrop: Backdrop,
+    /// 0.3 ..= 1.0
+    pub opacity: f32,
+    /// Accent colour for progress (hex, e.g. "#D97757"); empty = Claude orange.
+    pub accent: String,
+    /// Text and spacing scale, 0.8 ..= 1.4.
+    pub scale: f32,
+    /// Round corners (Windows 11).
+    pub rounded: bool,
+}
+
+impl Default for CardPrefs {
+    fn default() -> Self {
+        Self { rect: None, pinned: false, window_mode: WindowMode::OnTop, theme: ThemeChoice::System, backdrop: Backdrop::Solid, opacity: 1.0, accent: String::new(), scale: 1.0, rounded: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchMode {
+    /// When the window of a working session is minimized or left in the background.
+    #[default]
+    WhenAway,
+    /// Whenever any session is working.
+    WhileWorking,
+    /// Always visible, like a desktop widget.
+    Always,
+    /// Only from the tray, the hotkey or the menu.
+    Manual,
+}
+
+impl LaunchMode {
+    pub const ALL: [LaunchMode; 4] = [LaunchMode::WhenAway, LaunchMode::WhileWorking, LaunchMode::Always, LaunchMode::Manual];
+    pub fn label(self) -> &'static str {
+        match self {
+            LaunchMode::WhenAway => "When I leave a working session",
+            LaunchMode::WhileWorking => "Whenever Claude is working",
+            LaunchMode::Always => "Always",
+            LaunchMode::Manual => "Only when I open it",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Launch {
+    pub mode: LaunchMode,
+    /// Seconds a working session's window must be away before the card shows.
+    pub away_delay: u32,
+    /// Show the card when a session needs permission or an answer.
+    pub attention_popups: bool,
+    pub start_with_windows: bool,
+    /// Close the card once you're back in the session's window (unless pinned).
+    pub hide_on_return: bool,
+}
+
+impl Default for Launch {
+    fn default() -> Self {
+        Self { mode: LaunchMode::WhenAway, away_delay: 3, attention_popups: true, start_with_windows: true, hide_on_return: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullscreenMode {
+    Off,
+    /// Drop behind the fullscreen app.
+    #[default]
+    Behind,
+    /// Hide until fullscreen ends.
+    Hide,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Smart {
+    /// Slide away when the text cursor, the focused control or a resting mouse is under the card.
+    pub dodge: bool,
+    pub fullscreen: FullscreenMode,
+    /// Come above everything (fullscreen too) when a session needs you.
+    pub pop_over: bool,
+    /// Don't pop over while Windows' Do Not Disturb or a presentation is on.
+    pub respect_quiet: bool,
+    /// Ctrl + hover: faint and click-through.
+    pub see_through: bool,
+    /// Dim after two idle minutes.
+    pub auto_dim: bool,
+    /// Snap to screen edges while dragging.
+    pub snap: bool,
+    /// Follow the session that needs you or just started working.
+    pub follow: bool,
+}
+
+impl Default for Smart {
+    fn default() -> Self {
+        Self { dodge: true, fullscreen: FullscreenMode::Behind, pop_over: true, respect_quiet: true, see_through: true, auto_dim: true, snap: true, follow: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionPreset {
+    Off,
+    Subtle,
+    #[default]
+    Full,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mascot {
+    #[default]
+    Robot,
+    Comet,
+    Dot,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Celebration {
+    #[default]
+    Confetti,
+    Fireworks,
+    Sparkle,
+    None,
+}
+
+/// Each animation on its own switch.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    pub mascot_walk: bool,
+    pub celebration: bool,
+    pub shimmer: bool,
+    pub odometer: bool,
+    pub row_slide: bool,
+    pub pulse: bool,
+    pub page_slide: bool,
+    pub tweens: bool,
+    pub appear: bool,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self::all(true)
+    }
+}
+
+impl Effects {
+    pub fn all(on: bool) -> Self {
+        Self { mascot_walk: on, celebration: on, shimmer: on, odometer: on, row_slide: on, pulse: on, page_slide: on, tweens: on, appear: on }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MotionPrefs {
+    pub preset: MotionPreset,
+    /// 0.5 ..= 2.0
+    pub speed: f32,
+    pub mascot: Mascot,
+    pub celebration: Celebration,
+    /// Used when `preset` is Custom.
+    pub custom: Effects,
+}
+
+impl Default for MotionPrefs {
+    fn default() -> Self {
+        Self { preset: MotionPreset::Full, speed: 1.0, mascot: Mascot::Robot, celebration: Celebration::Confetti, custom: Effects::default() }
+    }
+}
+
+impl MotionPrefs {
+    /// The effects in force.
+    pub fn effects(&self) -> Effects {
+        match self.preset {
+            MotionPreset::Off => Effects::all(false),
+            MotionPreset::Full => Effects::all(true),
+            MotionPreset::Subtle => Effects { mascot_walk: true, tweens: true, page_slide: true, appear: true, ..Effects::all(false) },
+            MotionPreset::Custom => self.custom,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub toggle: String,
+    pub next: String,
+    pub prev: String,
+    pub mode: String,
+    pub peek: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self { toggle: "Win+Alt+P".into(), next: "Win+Alt+]".into(), prev: "Win+Alt+[".into(), mode: "Win+Alt+O".into(), peek: "Win+Alt+Space".into() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DataPrefs {
+    /// Ask Anthropic for plan usage every 5 minutes (when no other app does).
+    pub usage_polling: bool,
+}
+
+impl Default for DataPrefs {
+    fn default() -> Self {
+        Self { usage_polling: true }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub version: u32,
+    pub card: CardPrefs,
+    pub launch: Launch,
+    pub smart: Smart,
+    pub motion: MotionPrefs,
+    pub layouts: Layouts,
+    pub hotkeys: Hotkeys,
+    pub data: DataPrefs,
+    /// Until (unix ms) attention pop-ups are paused.
+    pub quiet_until: u64,
+}
+
+pub const VERSION: u32 = 1;
+
+pub fn load() -> Config {
+    let mut config: Config = std::fs::read(crate::paths::config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    config.version = VERSION;
+    config.card.opacity = config.card.opacity.clamp(0.3, 1.0);
+    config.card.scale = config.card.scale.clamp(0.8, 1.4);
+    config.motion.speed = config.motion.speed.clamp(0.5, 2.0);
+    config.layouts.repair();
+    config
+}
+
+pub fn save(config: &Config) {
+    if let Err(e) = crate::paths::write_json_atomic(&crate::paths::config_path(), config) {
+        crate::paths::log(&format!("config save failed: {e}"));
+    }
+}
+
+/// The config file's modification time, to notice edits from other processes.
+pub fn stamp() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::paths::config_path()).and_then(|m| m.modified()).ok()
+}
+
+/// Reloads the config when another process saved it.
+pub struct Watch {
+    seen: Option<std::time::SystemTime>,
+    checked: std::time::Instant,
+}
+
+impl Watch {
+    pub fn new() -> Self {
+        Self { seen: stamp(), checked: std::time::Instant::now() }
+    }
+
+    /// Some(new config) when the file changed since the last check.
+    pub fn poll(&mut self) -> Option<Config> {
+        if self.checked.elapsed() < std::time::Duration::from_millis(400) {
+            return None;
+        }
+        self.checked = std::time::Instant::now();
+        let now = stamp();
+        if now != self.seen {
+            self.seen = now;
+            return Some(load());
+        }
+        None
+    }
+
+    /// After saving ourselves, don't reload our own write.
+    pub fn saved(&mut self) {
+        self.seen = stamp();
+    }
+}
+
+/// Parses "#RRGGBB".
+pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
+    let s = s.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(s, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_round_trip_and_old_files_fill_in() {
+        let c = Config::default();
+        let text = serde_json::to_string(&c).unwrap();
+        let back: Config = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, c);
+        let partial: Config = serde_json::from_str(r#"{"card":{"pinned":true}}"#).unwrap();
+        assert!(partial.card.pinned);
+        assert_eq!(partial.card.opacity, 1.0, "missing fields take defaults");
+        assert!(partial.smart.dodge);
+    }
+
+    #[test]
+    fn motion_presets() {
+        let mut m = MotionPrefs::default();
+        assert!(m.effects().shimmer);
+        m.preset = MotionPreset::Off;
+        assert!(!m.effects().tweens);
+        m.preset = MotionPreset::Custom;
+        m.custom.shimmer = false;
+        assert!(!m.effects().shimmer && m.effects().odometer);
+    }
+
+    #[test]
+    fn hex_colours() {
+        assert_eq!(parse_hex("#D97757"), Some([0xD9, 0x77, 0x57]));
+        assert_eq!(parse_hex("nope"), None);
+    }
+}

@@ -1,0 +1,791 @@
+//! The card: a borderless, resizable window showing every Claude Code session
+//! (terminal, editor or desktop app) and, when none runs, your usage and
+//! history. Its own process (`--card`); the agent starts and stops it.
+
+mod anim;
+pub mod hit;
+pub mod pages;
+pub mod render;
+pub mod smart;
+pub mod theme;
+pub mod widgets;
+
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Vec2};
+use lucide_icons::Icon as LucideIcon;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND};
+use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+
+use crate::config::{self, Celebration, Config, ThemeChoice, WindowMode};
+use crate::data::model::{Source, Status};
+use crate::data::{Feed, FeedSettings, Snapshot};
+use crate::layout::model::{ProgressStyle, TierId};
+use anim::{ease_out_cubic, Confetti, Motion};
+use pages::{Page, Pager};
+use render::{Click, View};
+use theme::{Tokens, DONE, PLAN};
+use widgets::{ghost, Draw};
+
+pub const CARD_MUTEX: &str = "Local\\ClaudePulseCard";
+pub const TITLE: &str = "Pulse for Claude Code";
+const DEFAULT_SIZE: [f32; 2] = [460.0, 250.0];
+const COMPACT_SIZE: [f32; 2] = [380.0, 168.0];
+const EXPANDED_SIZE: [f32; 2] = [860.0, 500.0];
+
+/// Commands other Pulse processes post to the card (the message's wparam).
+pub mod command {
+    pub const CLOSE: usize = 1;
+    pub const NEXT: usize = 2;
+    pub const PREV: usize = 3;
+    pub const CYCLE_MODE: usize = 4;
+    pub const PEEK: usize = 5;
+    /// Close unless the person opened or pinned the card.
+    pub const AUTO_CLOSE: usize = 6;
+    pub const ATTENTION: usize = 7;
+    pub const OVERVIEW: usize = 8;
+}
+
+mod menu {
+    pub const EDIT_LAYOUT: u32 = 10;
+    pub const SETTINGS: u32 = 11;
+    pub const PIN: u32 = 12;
+    pub const FOLLOW: u32 = 13;
+    pub const OPEN: u32 = 14;
+    pub const OVERVIEW: u32 = 15;
+    pub const CLOSE: u32 = 16;
+    pub const MODE: u32 = 20; // + index
+    pub const STYLE: u32 = 30; // + index
+    pub const MOTION: u32 = 40; // + index
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reason {
+    /// Started by the agent's rules (a working session went to the background).
+    Auto,
+    /// A session needs the person.
+    Attention,
+    /// The person asked for it.
+    Asked,
+}
+
+pub fn handle_cli_mode(args: &[String]) -> bool {
+    if !args.iter().any(|a| a == "--card") {
+        return false;
+    }
+    let reason = if args.iter().any(|a| a == "--pinned" || a == "--asked") {
+        Reason::Asked
+    } else if args.iter().any(|a| a == "--attention") {
+        Reason::Attention
+    } else {
+        Reason::Auto
+    };
+    let Some(_instance) = crate::win::claim(CARD_MUTEX) else { return true };
+    let config = config::load();
+    let transparent = config.card.backdrop != config::Backdrop::Solid;
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(TITLE)
+            .with_app_id("ClaudePulse.Card")
+            .with_inner_size(DEFAULT_SIZE)
+            .with_min_inner_size([260.0, 100.0])
+            .with_decorations(false)
+            .with_resizable(true)
+            .with_transparent(transparent)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_active(false),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    let _ = eframe::run_native(
+        "ClaudePulse.Card",
+        options,
+        Box::new(move |cc| {
+            crate::fonts::install(&cc.egui_ctx);
+            Ok(Box::new(CardApp::new(window_of(cc), reason, config, &cc.egui_ctx)))
+        }),
+    );
+    true
+}
+
+pub fn window_of(cc: &eframe::CreationContext) -> Option<HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
+        _ => None,
+    }
+}
+
+/// The card's window, from another process.
+pub fn find_card() -> Option<HWND> {
+    let title = crate::win::wide(TITLE);
+    let class = crate::win::wide("ClaudePulse.Card");
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::FindWindowW(windows::core::PCWSTR::null(), windows::core::PCWSTR(title.as_ptr()))
+            .ok()
+            .filter(|h| !h.is_invalid())
+            .or_else(|| windows::Win32::UI::WindowsAndMessaging::FindWindowW(windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null()).ok().filter(|h| !h.is_invalid()))
+    }
+}
+
+/// Posts a [`command`] to the running card.
+pub fn send(cmd: usize) -> bool {
+    let Some(hwnd) = find_card() else { return false };
+    unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(hwnd), hit::command_message(), windows::Win32::Foundation::WPARAM(cmd), windows::Win32::Foundation::LPARAM(0)).is_ok() }
+}
+
+fn set_border(hwnd: HWND, dark: bool, rounded: bool) {
+    let rgb: u32 = if dark { 0x44403C } else { 0xD6D3D1 };
+    let colorref = ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | (rgb >> 16);
+    let corner = if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &colorref as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);
+    }
+}
+
+fn set_backdrop(hwnd: HWND, backdrop: config::Backdrop) {
+    // DWMWA_SYSTEMBACKDROP_TYPE = 38: 1 none, 2 Mica, 3 Acrylic.
+    let kind: u32 = match backdrop {
+        config::Backdrop::Solid => 1,
+        config::Backdrop::Mica => 2,
+        config::Backdrop::Acrylic => 3,
+    };
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(38), &kind as *const _ as *const _, 4);
+    }
+}
+
+fn dark_mode(choice: ThemeChoice) -> bool {
+    match std::env::var("PULSE_THEME").as_deref() {
+        Ok("light") => return false,
+        Ok("dark") => return true,
+        _ => {}
+    }
+    match choice {
+        ThemeChoice::Light => false,
+        ThemeChoice::Dark => true,
+        ThemeChoice::System => crate::win::system_dark(),
+    }
+}
+
+/// The saved rect if it is still on a monitor, else the bottom-right of the work area.
+fn initial_rect(hwnd: HWND, saved: Option<[i32; 4]>) -> [i32; 4] {
+    if let Some([x, y, w, h]) = saved.filter(|r| r[2] > 100 && r[3] > 60) {
+        let rect = RECT { left: x, top: y, right: x + w, bottom: y + h };
+        if !unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) }.is_invalid() {
+            return [x, y, w, h];
+        }
+    }
+    let [_, _, w, h] = crate::win::window_rect(hwnd).unwrap_or([0, 0, 460, 250]);
+    let work = crate::win::monitor_work(hwnd);
+    [work.right - w - 14, work.bottom - h - 14, w, h]
+}
+
+pub struct CardApp {
+    hwnd: Option<HWND>,
+    reason: Reason,
+    config: Config,
+    watch: config::Watch,
+    feed: Feed,
+    motion: Motion,
+    confetti: Confetti,
+    pager: Pager,
+    smart: smart::Smart,
+    frames: u32,
+    born: Instant,
+    last_frame: Instant,
+    last_smart: Instant,
+    last_save_check: Instant,
+    /// Where the card lives when nothing pushes it away (physical px).
+    home: Option<[i32; 4]>,
+    /// The animated window position while gliding (appear, dodge, return).
+    glide: Option<[f32; 2]>,
+    /// Where the card last put its window; anything else is someone else's move.
+    placed: Option<[i32; 2]>,
+    wanted: Option<smart::Wanted>,
+    anchor: Option<([i32; 2], u8)>,
+    border: Option<(bool, bool)>,
+    backdrop: Option<config::Backdrop>,
+    dirty_since: Option<Instant>,
+    attention_cleared: Option<Instant>,
+    was_attention: bool,
+    done_before: HashMap<String, bool>,
+    cheer: Option<(String, f32)>,
+    hover_since: Option<Instant>,
+    last_activity: Instant,
+}
+
+impl CardApp {
+    fn new(hwnd: Option<HWND>, reason: Reason, config: Config, ctx: &egui::Context) -> Self {
+        let repaint_ctx = ctx.clone();
+        let feed = Feed::start(FeedSettings { usage_polling: config.data.usage_polling, stats: true }, move || repaint_ctx.request_repaint());
+        let mut pager = Pager::default();
+        pager.update(&feed.snap, config.smart.follow);
+        ctx.set_zoom_factor(config.card.scale);
+        hit::SNAP.store(config.smart.snap, Ordering::Relaxed);
+        let mut app = Self {
+            hwnd,
+            reason,
+            watch: config::Watch::new(),
+            feed,
+            motion: Motion::default(),
+            confetti: Confetti::default(),
+            pager,
+            smart: smart::Smart::new(),
+            frames: 0,
+            born: Instant::now(),
+            last_frame: Instant::now(),
+            last_smart: Instant::now() - Duration::from_secs(1),
+            last_save_check: Instant::now(),
+            home: None,
+            glide: None,
+            placed: None,
+            wanted: None,
+            anchor: None,
+            border: None,
+            backdrop: None,
+            dirty_since: None,
+            attention_cleared: None,
+            was_attention: false,
+            done_before: HashMap::new(),
+            cheer: None,
+            hover_since: None,
+            last_activity: Instant::now(),
+            config,
+        };
+        if reason == Reason::Attention {
+            app.smart.raise(&app.config);
+        }
+        app
+    }
+
+    fn pinned(&self) -> bool {
+        self.config.card.pinned || self.reason == Reason::Asked || self.config.launch.mode == config::LaunchMode::Always
+    }
+
+    /// Saves this card's own fields onto whatever is on disk now, so settings
+    /// changed elsewhere are never overwritten.
+    fn save_card_fields(&mut self) {
+        let mut on_disk = config::load();
+        on_disk.card.rect = self.config.card.rect;
+        on_disk.card.pinned = self.config.card.pinned;
+        on_disk.card.window_mode = self.config.card.window_mode;
+        on_disk.smart.follow = self.config.smart.follow;
+        on_disk.layouts = self.config.layouts.clone();
+        on_disk.motion = self.config.motion.clone();
+        config::save(&on_disk);
+        self.watch.saved();
+        self.config = on_disk;
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty_since.get_or_insert(Instant::now());
+    }
+
+    fn snapshot(&self) -> &Snapshot {
+        &self.feed.snap
+    }
+
+    fn current_session_id(&self) -> Option<String> {
+        match &self.pager.current {
+            Page::Session(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    fn open_session(&self, id: &str) {
+        if let Some(s) = self.snapshot().sessions.iter().find(|s| s.id == id) {
+            crate::win::focus_session(s.pid, s.project.clone(), s.source == Source::Desktop);
+        }
+    }
+
+    fn open_current(&self) {
+        match self.current_session_id() {
+            Some(id) => self.open_session(&id),
+            None => crate::win::open_claude(),
+        }
+    }
+
+    fn menu_items(&self) -> Vec<hit::MenuItem> {
+        let mut m: Vec<hit::MenuItem> = Vec::new();
+        let tier = self.tier_now();
+        m.push((menu::EDIT_LAYOUT, format!("Edit layout ({})…", tier.1.label()), false));
+        m.push((menu::SETTINGS, "Settings…".into(), false));
+        m.push((0, String::new(), false));
+        m.push((0, "Window>".into(), false));
+        for (i, mode) in WindowMode::ALL.iter().enumerate() {
+            m.push((menu::MODE + i as u32, mode.label().into(), self.config.card.window_mode == *mode));
+        }
+        m.push((0, "<".into(), false));
+        m.push((0, "Progress style>".into(), false));
+        let set = if tier.0 { &self.config.layouts.live } else { &self.config.layouts.idle };
+        let current = set.get(tier.1).header.progress;
+        for (i, style) in ProgressStyle::ALL.iter().enumerate() {
+            m.push((menu::STYLE + i as u32, style.label().into(), current == *style));
+        }
+        m.push((0, "<".into(), false));
+        m.push((0, "Animations>".into(), false));
+        for (i, (name, preset)) in [("Off", config::MotionPreset::Off), ("Subtle", config::MotionPreset::Subtle), ("Full", config::MotionPreset::Full)].iter().enumerate() {
+            m.push((menu::MOTION + i as u32, (*name).into(), self.config.motion.preset == *preset));
+        }
+        m.push((0, "<".into(), false));
+        m.push((menu::PIN, "Keep open".into(), self.config.card.pinned));
+        m.push((menu::FOLLOW, "Follow the busiest session".into(), self.config.smart.follow));
+        if self.snapshot().sessions.len() > 1 {
+            m.push((menu::OVERVIEW, "All sessions".into(), self.pager.current == Page::Overview));
+        }
+        m.push((0, String::new(), false));
+        m.push((menu::OPEN, if self.current_session_id().is_some() { "Open this session".into() } else { "Open Claude".into() }, false));
+        m.push((menu::CLOSE, "Close card".into(), false));
+        m
+    }
+
+    /// (is live layout, tier) for the current window size.
+    fn tier_now(&self) -> (bool, TierId) {
+        let live = self.pager.current != Page::Idle;
+        let size = self.hwnd.and_then(crate::win::window_rect).map(|r| [r[2] as f32 / self.zoom(), r[3] as f32 / self.zoom()]).unwrap_or(DEFAULT_SIZE);
+        let set = if live { &self.config.layouts.live } else { &self.config.layouts.idle };
+        (live, set.tier(size))
+    }
+
+    fn zoom(&self) -> f32 {
+        let dpi = self.hwnd.map_or(96, |h| unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(h) }.max(96));
+        dpi as f32 / 96.0 * self.config.card.scale
+    }
+
+    fn handle(&mut self, ctx: &egui::Context, cmd: hit::Cmd) {
+        let list = pages::pages(self.snapshot());
+        match cmd {
+            hit::Cmd::Page(n) => self.pager.step(&list, n),
+            hit::Cmd::Open => self.open_current(),
+            hit::Cmd::Agent(c) => match c {
+                command::CLOSE => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                command::NEXT => self.pager.step(&list, 1),
+                command::PREV => self.pager.step(&list, -1),
+                command::CYCLE_MODE => {
+                    self.config.card.window_mode = self.config.card.window_mode.next();
+                    self.save_card_fields();
+                }
+                command::PEEK => self.smart.peek(),
+                command::AUTO_CLOSE if !self.pinned() && self.reason != Reason::Attention => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                command::ATTENTION => self.smart.raise(&self.config),
+                command::OVERVIEW => self.pager.pick(&list, Page::Overview),
+                _ => {}
+            },
+            hit::Cmd::Menu(id) => {
+                let tier = self.tier_now();
+                match id {
+                    menu::EDIT_LAYOUT => crate::win::launch(&["--settings", "--page", "layout", "--tier", &format!("{:?}", tier.1).to_lowercase(), if tier.0 { "--live" } else { "--idle" }]),
+                    menu::SETTINGS => crate::win::launch(&["--settings"]),
+                    menu::PIN => {
+                        self.config.card.pinned = !self.config.card.pinned;
+                        self.save_card_fields();
+                    }
+                    menu::FOLLOW => {
+                        self.config.smart.follow = !self.config.smart.follow;
+                        if self.config.smart.follow {
+                            self.pager.release();
+                        }
+                        self.save_card_fields();
+                    }
+                    menu::OPEN => self.open_current(),
+                    menu::OVERVIEW => self.pager.pick(&list, Page::Overview),
+                    menu::CLOSE => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    m if (menu::MODE..menu::MODE + 3).contains(&m) => {
+                        self.config.card.window_mode = WindowMode::ALL[(m - menu::MODE) as usize];
+                        self.save_card_fields();
+                    }
+                    m if (menu::STYLE..menu::STYLE + 7).contains(&m) => {
+                        let style = ProgressStyle::ALL[(m - menu::STYLE) as usize];
+                        let set = if tier.0 { &mut self.config.layouts.live } else { &mut self.config.layouts.idle };
+                        set.tiers[tier.1.index()].header.progress = style;
+                        self.save_card_fields();
+                    }
+                    m if (menu::MOTION..menu::MOTION + 3).contains(&m) => {
+                        self.config.motion.preset = [config::MotionPreset::Off, config::MotionPreset::Subtle, config::MotionPreset::Full][(m - menu::MOTION) as usize];
+                        self.save_card_fields();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn apply_config(&mut self, ctx: &egui::Context, next: Config) {
+        if next.card.scale != self.config.card.scale {
+            ctx.set_zoom_factor(next.card.scale);
+        }
+        hit::SNAP.store(next.smart.snap, Ordering::Relaxed);
+        self.feed.set_settings(FeedSettings { usage_polling: next.data.usage_polling, stats: true });
+        // The card's own position stays ours.
+        let rect = self.config.card.rect;
+        self.config = next;
+        self.config.card.rect = rect;
+        self.wanted = None;
+    }
+
+    /// Bookkeeping every few hundred ms: position saving, attention, closing.
+    fn housekeeping(&mut self, ctx: &egui::Context) {
+        if self.last_save_check.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        self.last_save_check = Instant::now();
+        let Some(hwnd) = self.hwnd else { return };
+        if self.dirty_since.is_some_and(|t| t.elapsed() > Duration::from_millis(900)) {
+            self.dirty_since = None;
+            self.save_card_fields();
+        }
+        let attention = self.snapshot().attention().is_some();
+        if attention && !self.was_attention && self.config.launch.attention_popups && self.config.quiet_until < crate::data::model::now_ms() {
+            self.smart.raise(&self.config);
+        }
+        self.was_attention = attention;
+        if self.reason == Reason::Attention && !self.pinned() {
+            if attention {
+                self.attention_cleared = None;
+            } else if self.attention_cleared.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(6) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn celebrate(&mut self, now: f32) {
+        let snap = self.feed.snap.clone();
+        for s in &snap.sessions {
+            let done = s.live.all_done() && !s.live.is_working;
+            let before = self.done_before.insert(s.id.clone(), done);
+            if done && before == Some(false) && self.current_session_id().as_deref() == Some(&s.id) {
+                self.cheer = Some((s.id.clone(), now));
+            }
+        }
+    }
+
+    /// Moves the window toward where it should be, a little each frame. A
+    /// move or resize the card didn't make (a drag, Windows snapping, another
+    /// tool) becomes the new home.
+    fn glide(&mut self, appear: f32, dragging: bool) {
+        let Some(hwnd) = self.hwnd else { return };
+        let Some(home) = self.home else { return };
+        let Some(rect) = crate::win::window_rect(hwnd) else { return };
+        let moved_by_someone = self.placed.is_some_and(|p| p != [rect[0], rect[1]]);
+        if dragging || moved_by_someone || [rect[2], rect[3]] != [home[2], home[3]] {
+            self.placed = Some([rect[0], rect[1]]);
+            self.glide = None;
+            if self.home != Some(rect) {
+                self.home = Some(rect);
+                self.config.card.rect = Some(rect);
+                self.smart.forget_dodge();
+                self.mark_dirty();
+            }
+            return;
+        }
+        let target = self.wanted.and_then(|w| w.dodge_to).unwrap_or([home[0], home[1]]);
+        let lift = (1.0 - appear) * 18.0;
+        let goal = [target[0] as f32, target[1] as f32 + lift];
+        let at = self.glide.unwrap_or([rect[0] as f32, rect[1] as f32]);
+        let k = if self.motion.enabled && self.motion.fx.appear { 0.22 } else { 1.0 };
+        let next = [at[0] + (goal[0] - at[0]) * k, at[1] + (goal[1] - at[1]) * k];
+        let settled = (next[0] - goal[0]).abs() < 0.6 && (next[1] - goal[1]).abs() < 0.6;
+        let place = if settled { goal } else { next };
+        let to = [place[0].round() as i32, place[1].round() as i32];
+        if to != [rect[0], rect[1]] {
+            unsafe {
+                let _ = SetWindowPos(hwnd, None, to[0], to[1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        self.placed = Some(to);
+        self.glide = if settled { None } else { Some(next) };
+    }
+
+    fn keep_anchor(&mut self) {
+        let Some((corner, wait)) = self.anchor else { return };
+        if wait > 0 {
+            self.anchor = Some((corner, wait - 1));
+            return;
+        }
+        self.anchor = None;
+        if let Some(hwnd) = self.hwnd {
+            if let Some([_, _, w, h]) = crate::win::window_rect(hwnd) {
+                let work = crate::win::monitor_work(hwnd);
+                let x = (corner[0] - w).min(work.right - w).max(work.left);
+                let y = (corner[1] - h).min(work.bottom - h).max(work.top);
+                self.home = Some([x, y, w, h]);
+                self.config.card.rect = self.home;
+                self.placed = Some([x, y]);
+                self.mark_dirty();
+                unsafe {
+                    let _ = SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for CardApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.config.card.backdrop == config::Backdrop::Solid {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [0.0, 0.0, 0.0, 0.0]
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.frames == 0 {
+            if let Some(hwnd) = self.hwnd {
+                hit::install(hwnd, &ctx);
+                unsafe {
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
+                }
+            }
+        }
+        if self.frames < 3 {
+            if let Some(hwnd) = self.hwnd {
+                let [x, y, w, h] = initial_rect(hwnd, self.config.card.rect);
+                unsafe {
+                    // Starts a little low; the glide lifts it home as it fades in.
+                    let _ = SetWindowPos(hwnd, None, x, y + 18, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                if self.frames == 2 {
+                    self.home = Some([x, y, w, h]);
+                    self.placed = Some([x, y + 18]);
+                }
+            }
+        }
+        self.frames += 1;
+        if let Some(next) = self.watch.poll() {
+            self.apply_config(&ctx, next);
+        }
+        let changed = self.feed.poll();
+        if changed {
+            self.pager.update(&self.feed.snap.clone(), self.config.smart.follow);
+        }
+        hit::MENU.lock().map(|mut m| *m = self.menu_items()).ok();
+        for cmd in hit::take() {
+            self.last_activity = Instant::now();
+            self.handle(&ctx, cmd);
+        }
+        self.keep_anchor();
+
+        let dt = self.last_frame.elapsed().as_secs_f32().min(0.1);
+        self.last_frame = Instant::now();
+        let now = self.born.elapsed().as_secs_f32();
+        let fx = self.config.motion.effects();
+        let motion_on = anim::motion_allowed() && self.config.motion.preset != config::MotionPreset::Off;
+        self.motion.fx = fx;
+        self.motion.frame(now, dt * self.config.motion.speed, motion_on);
+        if changed {
+            self.celebrate(now);
+        }
+
+        let dark = dark_mode(self.config.card.theme);
+        if let Some(hwnd) = self.hwnd {
+            if self.border != Some((dark, self.config.card.rounded)) {
+                set_border(hwnd, dark, self.config.card.rounded);
+                self.border = Some((dark, self.config.card.rounded));
+            }
+            if self.backdrop != Some(self.config.card.backdrop) {
+                set_backdrop(hwnd, self.config.card.backdrop);
+                self.backdrop = Some(self.config.card.backdrop);
+            }
+        }
+
+        let hovered = self.hwnd.and_then(crate::win::window_rect).zip(crate::win::cursor()).is_some_and(|([x, y, w, h], [cx, cy])| cx >= x && cx < x + w && cy >= y && cy < y + h);
+        if hovered {
+            self.hover_since.get_or_insert(Instant::now());
+            self.last_activity = Instant::now();
+        } else {
+            self.hover_since = None;
+        }
+        if self.snapshot().any_working() {
+            self.last_activity = Instant::now();
+        }
+        let dragging = hit::dragging();
+        self.housekeeping(&ctx);
+
+        // Smart window behaviour, ten times a second.
+        if self.last_smart.elapsed() > Duration::from_millis(100) && self.frames > 3 {
+            self.last_smart = Instant::now();
+            if let Some(hwnd) = self.hwnd {
+                let needs = self.snapshot().attention().is_some();
+                let inputs = smart::Inputs { config: &self.config, home: self.home, hovered, needs_you: needs, idle_for: self.last_activity.elapsed(), dragging };
+                let w = self.smart.decide(hwnd, &inputs);
+                self.smart.apply(hwnd, w);
+                if dragging {
+                    self.glide = None;
+                }
+                self.wanted = Some(w);
+            }
+        }
+        let appear = if motion_on && fx.appear { ease_out_cubic(now / 0.35) } else { 1.0 };
+        if self.frames > 3 {
+            self.glide(appear, dragging);
+        }
+
+        let rect = ui.max_rect();
+        ui.set_opacity(appear);
+        let mut t = Tokens::new(dark);
+        let translucent = self.config.card.backdrop != config::Backdrop::Solid;
+        if translucent {
+            t.surface = t.surface.gamma_multiply(0.72);
+        }
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, t.surface);
+        let accent = config::parse_hex(&self.config.card.accent).map_or(PLAN, |[r, g, b]| Color32::from_rgb(r, g, b));
+
+        let snap = self.feed.snap.clone();
+        let list = pages::pages(&snap);
+        let index = self.pager.index(&list);
+        let live_set = self.pager.current != Page::Idle;
+        let set = if live_set { &self.config.layouts.live } else { &self.config.layouts.idle };
+        let tier = set.tier([rect.width(), rect.height()]);
+        let layout = set.get(tier).clone();
+        let bottom_reserve = if list.len() > 1 { 10.0 } else { 0.0 };
+
+        // Slide the new page in from the side it came from.
+        let since = self.pager.changed_at.elapsed().as_secs_f32();
+        let slide = if motion_on && fx.page_slide && self.pager.direction != 0.0 && since < 0.3 {
+            self.motion.busy = true;
+            (1.0 - ease_out_cubic(since / 0.3)) * self.pager.direction * rect.width() * 0.18
+        } else {
+            0.0
+        };
+        let page_rect = rect.translate(Vec2::new(slide, 0.0));
+
+        let cheer = self.cheer.as_ref().filter(|(id, _)| self.current_session_id().as_deref() == Some(id)).map(|(_, at)| now - at);
+        let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false };
+        if slide != 0.0 {
+            d.p.multiply_opacity(1.0 - slide.abs() / (rect.width() * 0.18) * 0.7);
+        }
+        let (feet, click) = match &self.pager.current {
+            Page::Overview => (None, render::overview(&mut d, page_rect, &snap, tier, bottom_reserve)),
+            page => {
+                let session = match page {
+                    Page::Session(id) => snap.sessions.iter().find(|s| &s.id == id),
+                    _ => None,
+                };
+                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer };
+                render::page(&mut d, page_rect, &view, bottom_reserve)
+            }
+        };
+        d.p = ui.painter().clone();
+
+        // Page dots, and arrows on hover.
+        let statuses: Vec<(Option<Status>, bool)> = list
+            .iter()
+            .map(|p| match p {
+                Page::Session(id) => (snap.sessions.iter().find(|s| &s.id == id).map(|s| s.status), false),
+                _ => (None, false),
+            })
+            .collect();
+        let dot_click = render::dots(&mut d, rect, &statuses, index, self.config.smart.follow && !self.pager.held());
+        let mut arrow = 0;
+        if hovered && list.len() > 1 {
+            let shown = d.m.spring("arrows", 1.0, 300.0);
+            let mid = rect.center().y;
+            let mut p = d.p.clone();
+            p.multiply_opacity(shown * 0.9);
+            let saved = std::mem::replace(&mut d.p, p);
+            if ghost(&mut d, Rect::from_center_size(Pos2::new(rect.left() + 12.0, mid), Vec2::new(20.0, 34.0)), "prev", LucideIcon::ChevronLeft, "Previous (Shift + scroll)", false).clicked() {
+                arrow = -1;
+            }
+            if ghost(&mut d, Rect::from_center_size(Pos2::new(rect.right() - 12.0, mid), Vec2::new(20.0, 34.0)), "next", LucideIcon::ChevronRight, "Next (Shift + scroll)", false).clicked() {
+                arrow = 1;
+            }
+            d.p = saved;
+        }
+
+        // The toolbar, top right, on hover.
+        let s = render::scale(tier);
+        let bar_area = Rect::from_min_max(Pos2::new(rect.left() + s.pad, rect.top() + 6.0), Pos2::new(rect.right() - 6.0, rect.top() + 40.0));
+        let action = widgets::chrome::toolbar(&mut d, bar_area, hovered, self.config.card.pinned, self.config.card.window_mode, tier >= TierId::Medium);
+        let busy = d.m.busy;
+        d.m.sweep();
+
+        // Celebration.
+        if let (Some(c), true) = (cheer, fx.celebration && motion_on) {
+            if c < 0.05 {
+                let at = feet.unwrap_or(Pos2::new(rect.center().x, rect.top() + 30.0)) + Vec2::new(0.0, -14.0);
+                let colors = [accent, DONE, theme::hex(0x60A5FA), theme::hex(0xFBBF24), theme::hex(0xF472B6)];
+                match self.config.motion.celebration {
+                    Celebration::Confetti => self.confetti.burst(at, &colors),
+                    Celebration::Fireworks => {
+                        for k in 0..3 {
+                            self.confetti.burst(Pos2::new(rect.left() + rect.width() * (0.25 + 0.25 * k as f32), rect.top() + rect.height() * 0.35), &colors);
+                        }
+                    }
+                    Celebration::Sparkle => self.confetti.burst(at, &[Color32::WHITE, theme::hex(0xFBBF24)]),
+                    Celebration::None => {}
+                }
+            }
+        }
+        if self.cheer.as_ref().is_some_and(|(_, at)| now - at > 3.0) {
+            self.cheer = None;
+        }
+        self.confetti.paint(ui.painter(), dt, rect);
+
+        if let Some(i) = dot_click {
+            if let Some(p) = list.get(i) {
+                self.pager.pick(&list, p.clone());
+            }
+        }
+        if arrow != 0 {
+            self.pager.step(&list, arrow);
+        }
+        match click {
+            Some(Click::Focus(id)) => {
+                self.pager.pick(&list, Page::Session(id.clone()));
+                self.open_session(&id);
+            }
+            Some(Click::Page(id)) => self.pager.pick(&list, Page::Session(id)),
+            None => {}
+        }
+        if let Some(action) = action {
+            use widgets::chrome::ToolbarAction as A;
+            match action {
+                A::Pin => {
+                    self.config.card.pinned = !self.config.card.pinned;
+                    self.save_card_fields();
+                }
+                A::Mode => {
+                    self.config.card.window_mode = self.config.card.window_mode.next();
+                    self.save_card_fields();
+                }
+                A::Layout => self.handle(&ctx, hit::Cmd::Menu(menu::EDIT_LAYOUT)),
+                A::Resize => {
+                    let size = if tier >= TierId::Medium { COMPACT_SIZE } else { EXPANDED_SIZE };
+                    if let Some([x, y, w, h]) = self.hwnd.and_then(crate::win::window_rect) {
+                        self.anchor = Some(([x + w, y + h], 3));
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::from(size)));
+                }
+                A::Open => self.open_current(),
+                A::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
+
+        let working = snap.any_working();
+        let repaint = if busy || self.confetti.is_active() || self.cheer.is_some() || now < 0.6 || self.glide.is_some() {
+            16
+        } else if working || snap.attention().is_some() || hovered {
+            33
+        } else {
+            250
+        };
+        ctx.request_repaint_after(Duration::from_millis(repaint));
+        hit::commit(ctx.pixels_per_point());
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.dirty_since.is_some() {
+            self.save_card_fields();
+        }
+    }
+}
