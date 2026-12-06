@@ -70,6 +70,43 @@ pub enum Backdrop {
     Mica,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlassQuality {
+    /// Painted frosted glass; nothing is copied from the screen.
+    Off,
+    /// Refracts the desktop, refreshed when the card moves and every few seconds.
+    #[default]
+    Low,
+    /// Refreshed twice a second, so video behind the card keeps up.
+    High,
+}
+
+impl GlassQuality {
+    pub fn label(self) -> &'static str {
+        match self {
+            GlassQuality::Off => "Off",
+            GlassQuality::Low => "Low",
+            GlassQuality::High => "High",
+        }
+    }
+}
+
+/// The Liquid Glass skin's settings.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlassCfg {
+    pub quality: GlassQuality,
+    /// How far the edges bend what's behind them (0..1).
+    pub refraction: f32,
+}
+
+impl Default for GlassCfg {
+    fn default() -> Self {
+        Self { quality: GlassQuality::Low, refraction: 0.6 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CardPrefs {
@@ -98,6 +135,7 @@ pub struct CardPrefs {
     pub focus: bool,
     /// Tucked into a screen corner, out when the pointer rests there.
     pub dock: Dock,
+    pub glass: GlassCfg,
 }
 
 impl Default for CardPrefs {
@@ -118,6 +156,7 @@ impl Default for CardPrefs {
             calm: false,
             focus: false,
             dock: Dock::default(),
+            glass: GlassCfg::default(),
         }
     }
 }
@@ -282,6 +321,10 @@ pub struct Smart {
     pub nudge: bool,
     /// Grow the card to show every question and choice, then shrink back.
     pub grow_to_fit: bool,
+    /// Learn which sections you want first from the views and pins you pick.
+    pub learn: bool,
+    /// Bumped by Settings' Reset learning; the card forgets what it learned when it changes.
+    pub learn_epoch: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +366,8 @@ impl Default for Smart {
             show_details: true,
             nudge: true,
             grow_to_fit: true,
+            learn: true,
+            learn_epoch: 0,
         }
     }
 }

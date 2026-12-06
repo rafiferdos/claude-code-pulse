@@ -51,7 +51,9 @@ pub fn toolbar(d: &mut Draw, rect: Rect, hovered: bool, pinned: bool, mode: Wind
     let bar = Rect::from_min_size(Pos2::new(rect.right() - total - 4.0, rect.top()), Vec2::new(total + 8.0, size + 8.0));
     let mut p = d.p.clone();
     p.multiply_opacity(shown);
-    p.rect_filled(bar, CornerRadius::same(10), d.t.surface.gamma_multiply(0.92));
+    if !crate::card::glass::surface(&p, bar, 10.0, d.t.surface, crate::card::glass::Kind::Panel) {
+        p.rect_filled(bar, CornerRadius::same(10), d.t.surface.gamma_multiply(0.92));
+    }
     let saved = std::mem::replace(&mut d.p, p);
     let mut clicked = None;
     for (i, (action, glyph, tip, on)) in buttons.into_iter().enumerate() {
@@ -117,7 +119,9 @@ pub fn views(d: &mut Draw, card: Rect, items: &[Suggestion], active: Option<&str
     let saved = std::mem::replace(&mut d.p, p);
     crate::card::hit::hot(rect);
     d.p.rect_filled(rect.expand(1.0), CornerRadius::same(11), d.t.ring.gamma_multiply(0.35));
-    d.p.rect_filled(rect, CornerRadius::same(10), d.t.surface);
+    if !crate::card::glass::surface(&d.p, rect, 10.0, d.t.surface, crate::card::glass::Kind::Panel) {
+        d.p.rect_filled(rect, CornerRadius::same(10), d.t.surface);
+    }
     if !tight {
         text(&d.p, Pos2::new(rect.left() + 12.0, rect.top() + 16.0), Align2::LEFT_CENTER, "Suggested for this session", font(11.0, true), d.t.muted_fg);
     }

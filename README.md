@@ -28,7 +28,10 @@ It runs locally and needs no setup. Pulse reads the files Claude Code already wr
 - **Auto layout and 18 presets.** Auto picks what to show from what the session is doing. A priority order decides what stays when the card shrinks.
 - **Edit the layout on the card.** Right-click › Edit layout here (or `Win+Alt+E`): drag to move, swap or remove, drag new components in from the tray, resize rows and columns, click a number to set priority, undo.
 - **New components:** Now (one-line activity), Buddy, Squad, Timeline, Errors, limit and context forecasts, Git branch, Waiting, Focus time.
-- **14 skins** with light and dark sides, a custom skin, Windows accent colour, an evening schedule, and Calm and Focus modes.
+- **15 skins** with light and dark sides, a custom skin, Windows accent colour, an evening schedule, and Calm and Focus modes. **Liquid Glass** bends and blurs the desktop behind the card (the card is hidden from screenshots and screen sharing while it's on; Settings › Card › Glass quality turns it down or off).
+- **Auto layout that follows the work.** Each section is scored by what changed lately; the leader gets the main cell, and the compact card spotlights the section worth a look with dots for the others that changed (hover to peek, click to pin). It learns from the views and pins you pick (Settings › Smart › Smart layout).
+
+The glass shader follows [rust-glass](https://github.com/masterkpg/rust-glass); see THIRD_PARTY_NOTICES.md.
 - **Sounds.** Five synthesized sound sets plus Windows sounds, for 12 events, with quiet hours and "only when I'm elsewhere".
 - **Fades when left alone** (down to 40%), **finds free space** when windows cover it and nothing is maximized, and copies `claude --resume` for a session from the right-click menu.
 

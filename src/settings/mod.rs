@@ -353,6 +353,18 @@ impl Settings {
                     ch
                 });
             }
+            if crate::card::skins::is_glass(c) {
+                changed |= row(ui, "Glass quality", "Off paints frosted glass. Low and High copy the desktop behind the card to bend it: Low when the card moves and every 5 s, High twice a second. Pulse is hidden from screenshots and screen sharing while glass is on.", |ui| {
+                    let mut ch = false;
+                    ui.horizontal(|ui| {
+                        for q in [config::GlassQuality::Off, config::GlassQuality::Low, config::GlassQuality::High] {
+                            ch |= ui.selectable_value(&mut c.glass.quality, q, q.label()).changed();
+                        }
+                    });
+                    ch
+                });
+                changed |= row(ui, "Refraction", "How far the edges bend what's behind them.", |ui| ui.add(egui::Slider::new(&mut c.glass.refraction, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed());
+            }
             changed |= row(ui, "Light or dark", "Evening: dark from 7 pm to 7 am.", |ui| {
                 let mut ch = false;
                 ui.horizontal(|ui| {
@@ -559,6 +571,18 @@ impl Settings {
             changed |= row(ui, "Show commands and questions", "The command, file or question itself, with anything secret-looking masked. Off shows only the tool's name.", |ui| toggle(ui, &mut s.show_details).changed());
             changed |= row(ui, "Grow to fit questions", "When Claude asks a question with choices, the card grows to show every one, then goes back to its size. Show does the same for any request.", |ui| toggle(ui, &mut s.grow_to_fit).changed());
             changed |= row(ui, "Remind me", "Pops over again after 2 and 5 minutes while a request is still waiting.", |ui| toggle(ui, &mut s.nudge).changed());
+        });
+        section(ui, "Smart layout", |ui| {
+            changed |= row(ui, "Learn from what I pick", "Views you pick and sections you pin move up the order next time. A few dozen numbers, kept on this PC, fading over weeks.", |ui| toggle(ui, &mut s.learn).changed());
+            changed |= row(ui, "Reset learning", "Forget everything learned and go back to the built-in order.", |ui| {
+                let hit = ui.button("Reset").clicked();
+                if hit {
+                    // The file goes now (the card may be closed); a running card forgets on the epoch.
+                    let _ = std::fs::remove_file(crate::paths::app_dir().join("learn.json"));
+                    s.learn_epoch = s.learn_epoch.wrapping_add(1);
+                }
+                hit
+            });
         });
         changed
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (2026-12-06)
+
+- Liquid Glass skin (Settings › Card › Skin): the card bends and blurs the desktop behind it, with a lit rim, on the body and on panels, chips, buttons, the toolbar and the views popover. Quality Off paints frosted glass instead; Low refreshes the copy when the card moves and every 5 s, High twice a second. Refraction sets how far edges bend. While glass is on, Pulse is hidden from screenshots, recordings and screen sharing (Windows' exclude-from-capture flag), so it doesn't refract itself. The shader follows rust-glass (see THIRD_PARTY_NOTICES.md).
+- Smarter Auto layout: every section gets a relevance score from what changed lately, how big it is and how much it usually matters. The leader changes only after 4 s and a clear margin, so layouts stop flickering, and what's changing takes the main cell (subagents over the plan, for example) and is the last to be dropped when space runs out. One plan threshold (3 steps) for Auto and suggested views.
+- Compact card, Auto layout: the last line is a spotlight on the section most worth a look (file, subagents, errors, context, limits, time, git), cross-fading when it changes. Small dots at its right end mark other sections that changed in the last minute and pulse when fresh; hover one to peek, click to pin it (click the pin to unpin).
+- Learning (Settings › Smart › Smart layout): views you pick and sections you pin move up the order next time. About 45 numbers in `learn.json`, bounded around the built-in order, fading over weeks; Reset learning forgets them.
+
 ## 0.2.5 (2026-12-04)
 
 - Suggested views: each session page suggests three views from what that session is doing: one productive (plan, ticker, clock, glance), one animated (buddy, squad, zen) and one data-driven (usage, stats, timeline, dashboard), each with the size it needs. Pick one from the toolbar's sparkle button or right-click › Views for this session. It applies to that session only and grows the card when the view needs more room; Auto goes back.

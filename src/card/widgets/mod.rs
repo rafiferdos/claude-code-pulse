@@ -18,6 +18,7 @@ use eframe::egui::text::{LayoutJob, TextFormat, TextWrapping};
 use lucide_icons::Icon as LucideIcon;
 
 use super::anim::Motion;
+use super::glass;
 use super::theme::{font, icon_font, mix, Tokens, R_MD, R_SM};
 
 /// What every section draws with.
@@ -87,7 +88,9 @@ pub fn tile(p: &Painter, rect: Rect, color: Color32, glyph: LucideIcon, glow: f3
 pub fn panel(d: &mut Draw, rect: Rect, title: &str, glyph: LucideIcon, aside: Option<&str>) -> Rect {
     let t = d.t;
     let fill = if t.dark { mix(t.surface, t.muted, 0.55) } else { mix(t.surface, t.muted, 0.9) };
-    d.p.rect_filled(rect, CornerRadius::same(R_MD + 2), fill);
+    if !glass::surface(&d.p, rect, (R_MD + 2) as f32, fill, glass::Kind::Panel) {
+        d.p.rect_filled(rect, CornerRadius::same(R_MD + 2), fill);
+    }
     if !t.dark {
         d.p.rect_stroke(rect, CornerRadius::same(R_MD + 2), Stroke::new(1.0, t.well), egui::StrokeKind::Inside);
     }
@@ -105,7 +108,9 @@ pub fn badge(p: &Painter, left_center: Pos2, s: &str, color: Color32, fill: Colo
     let f = font(10.5, true);
     let w = text_width(p, s, f.clone()) + 12.0;
     let rect = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - 8.0), Vec2::new(w, 16.0));
-    p.rect_filled(rect, CornerRadius::same(8), fill);
+    if !glass::surface(p, rect, 8.0, fill, glass::Kind::Chip) {
+        p.rect_filled(rect, CornerRadius::same(8), fill);
+    }
     text(p, rect.center(), Align2::CENTER_CENTER, s, f, color);
     rect
 }
@@ -113,7 +118,9 @@ pub fn badge(p: &Painter, left_center: Pos2, s: &str, color: Color32, fill: Colo
 /// shadcn progress: a rounded well with a rounded fill.
 pub fn bar(p: &Painter, rect: Rect, frac: f32, color: Color32, track: Color32) {
     let r = CornerRadius::same((rect.height() / 2.0).round() as u8);
-    p.rect_filled(rect, r, track);
+    if !glass::surface(p, rect, rect.height() / 2.0, track, glass::Kind::Chip) {
+        p.rect_filled(rect, r, track);
+    }
     let frac = frac.clamp(0.0, 1.0);
     if frac > 0.0 {
         let w = (rect.width() * frac).max(rect.height());
@@ -177,7 +184,11 @@ pub fn ghost(d: &mut Draw, rect: Rect, key: &str, glyph: LucideIcon, tip: &str, 
     crate::card::hit::hot(rect);
     let hover = d.m.spring(&format!("ghost-{key}"), if response.hovered() { 1.0 } else { 0.0 }, 400.0);
     let fill = if on { d.t.muted } else { d.t.muted.gamma_multiply(hover) };
-    d.p.rect_filled(rect, CornerRadius::same(R_SM), fill);
+    let mut q = d.p.clone();
+    q.multiply_opacity(if on { 1.0 } else { hover });
+    if !((on || hover > 0.03) && glass::surface(&q, rect, R_SM as f32, d.t.muted, glass::Kind::Chip)) {
+        d.p.rect_filled(rect, CornerRadius::same(R_SM), fill);
+    }
     let color = if on { d.t.fg } else { mix(d.t.muted_fg, d.t.fg, hover) };
     icon(&d.p, rect.center(), glyph, 14.0, color);
     if response.hovered() {
@@ -192,7 +203,12 @@ pub fn row_hover(d: &mut Draw, rect: Rect, key: &str) -> egui::Response {
     crate::card::hit::hot(rect);
     let hover = d.m.spring(&format!("row-{key}"), if response.hovered() { 1.0 } else { 0.0 }, 400.0);
     if hover > 0.01 {
-        d.p.rect_filled(rect.expand2(Vec2::new(4.0, 1.0)), CornerRadius::same(R_SM), d.t.muted.gamma_multiply(hover));
+        let r = rect.expand2(Vec2::new(4.0, 1.0));
+        let mut q = d.p.clone();
+        q.multiply_opacity(hover);
+        if !glass::surface(&q, r, R_SM as f32, d.t.muted, glass::Kind::Chip) {
+            d.p.rect_filled(r, CornerRadius::same(R_SM), d.t.muted.gamma_multiply(hover));
+        }
     }
     if response.hovered() {
         d.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

@@ -5,10 +5,12 @@
 pub mod anim;
 pub mod dock;
 pub mod edit;
+pub mod glass;
 pub mod hit;
 pub mod pages;
 pub mod render;
 pub mod skins;
+pub mod spotlight;
 pub mod smart;
 pub mod theme;
 pub mod widgets;
@@ -257,6 +259,14 @@ pub struct CardApp {
     views: HashMap<String, (&'static str, TierId)>,
     /// The suggested-views popover is open for this session.
     views_open: Option<String>,
+    /// What matters most in each session right now, and what the person taught it.
+    engine: crate::layout::relevance::Engine,
+    engine_at: Instant,
+    engine_saved: Instant,
+    learn_epoch: u32,
+    glass: glass::Driver,
+    /// Per session: the spotlight's section, the one before it, and when it changed.
+    spot_seen: HashMap<String, (crate::layout::relevance::Section, Option<crate::layout::relevance::Section>, Instant)>,
 }
 
 impl CardApp {
@@ -305,6 +315,12 @@ impl CardApp {
             was_tab: false,
             views: HashMap::new(),
             views_open: None,
+            engine: crate::layout::relevance::Engine::new(config.smart.learn),
+            engine_at: Instant::now() - Duration::from_secs(1),
+            engine_saved: Instant::now(),
+            learn_epoch: config.smart.learn_epoch,
+            glass: glass::Driver::default(),
+            spot_seen: HashMap::new(),
             config,
         };
         hit::DOCKED.store(app.docked, Ordering::Relaxed);
@@ -450,7 +466,7 @@ impl CardApp {
             // Start from what Auto shows right now, so the edit changes what you see.
             let id = self.current_session_id();
             if let Some(sess) = id.and_then(|id| self.snapshot().sessions.iter().find(|s| s.id == id).cloned()) {
-                self.config.layouts.live.tiers[tier.index()] = crate::layout::auto::live(&sess, tier);
+                self.config.layouts.live.tiers[tier.index()] = crate::layout::auto::live(&sess, tier, self.lead_of(&sess));
             }
             self.config.layout_mode = config::LayoutMode::Custom;
             self.save_card_fields();
@@ -645,6 +661,49 @@ impl CardApp {
         }
     }
 
+    /// Keeps each session's section ranking current (a few times a second, not every frame).
+    fn tick_engine(&mut self) {
+        if self.config.smart.learn_epoch != self.learn_epoch {
+            self.learn_epoch = self.config.smart.learn_epoch;
+            self.engine.reset();
+        }
+        self.engine.learn = self.config.smart.learn;
+        if self.engine_at.elapsed() >= Duration::from_millis(250) {
+            self.engine_at = Instant::now();
+            let snap = &self.feed.snap;
+            let limits = snap.limits.iter().map(|l| l.percent).fold(0.0, f32::max);
+            self.engine.update(&snap.sessions, limits, crate::data::model::now_ms());
+        }
+        if self.engine_saved.elapsed() >= Duration::from_secs(60) {
+            self.engine_saved = Instant::now();
+            self.engine.save();
+        }
+    }
+
+    /// The compact card's spotlight for `id`: what's shown, what fades out, the dots.
+    fn spot_state(&mut self, id: &str, cross_fade: bool) -> Option<spotlight::State> {
+        let r = self.engine.ranking(id)?;
+        let shown = r.spot?;
+        let dots = r.dots(crate::data::model::now_ms());
+        let e = self.spot_seen.entry(id.to_string()).or_insert((shown, None, Instant::now()));
+        if e.0 != shown {
+            *e = (shown, Some(e.0), Instant::now());
+        }
+        let k = if cross_fade { (e.2.elapsed().as_secs_f32() / spotlight::FADE).min(1.0) } else { 1.0 };
+        if k >= 1.0 {
+            e.1 = None;
+        }
+        Some(spotlight::State { shown, prev: e.1, k, dots, pinned: self.engine.pin(id) })
+    }
+
+    /// The section that leads for `s` right now.
+    fn lead_of(&self, s: &crate::data::model::Session) -> crate::layout::relevance::Section {
+        self.engine.ranking(&s.id).and_then(|r| r.lead).unwrap_or_else(|| {
+            let limits = self.snapshot().limits.iter().map(|l| l.percent).fold(0.0, f32::max);
+            crate::layout::relevance::lead_static(s, limits, crate::data::model::now_ms())
+        })
+    }
+
     fn celebrate(&mut self, now: f32) {
         let snap = self.feed.snap.clone();
         for s in &snap.sessions {
@@ -673,6 +732,9 @@ impl CardApp {
             self.views.remove(&id);
             return;
         };
+        if let Some(sec) = crate::layout::relevance::Section::of_preset(s.preset) {
+            self.engine.chose(&id, sec);
+        }
         self.views.insert(id, (s.preset, s.tier));
         // Docked, the dock sizes the card from the pick; never shrink otherwise.
         let (live, now) = self.tier_now();
@@ -1002,6 +1064,7 @@ impl eframe::App for CardApp {
         if changed {
             self.celebrate(now);
         }
+        self.tick_engine();
 
         let dark = dark_mode(self.config.card.theme);
         if let Some(hwnd) = self.hwnd {
@@ -1070,7 +1133,18 @@ impl eframe::App for CardApp {
         if translucent {
             t.surface = t.surface.gamma_multiply(0.72);
         }
-        ui.painter().rect_filled(rect, CornerRadius::ZERO, t.surface);
+        // Liquid Glass needs the opaque (Solid) window; it draws its own refracted backdrop.
+        let glass_skin = skins::is_glass(&self.config.card) && !translucent;
+        glass::begin_frame(t.dark, self.config.card.glass.refraction);
+        if let Some(h) = self.hwnd {
+            // Tucked into a corner there is no body to refract: stop copying the screen.
+            self.glass.tick(h, glass_skin && !(self.docked && self.dock.tucked()), self.config.card.glass.quality);
+        }
+        if glass_skin {
+            glass::body(ui.painter(), rect, t.surface, t.dark, self.config.card.glass.refraction);
+        } else {
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, t.surface);
+        }
         let snap = self.feed.snap.clone();
         if self.docked && self.dock.tucked() {
             let knock = self.dock.knock_offset();
@@ -1095,9 +1169,10 @@ impl eframe::App for CardApp {
         // A view picked for this session beats Focus mode (the layout editor edits the person's own).
         let forced = forced.or_else(|| shown.filter(|_| live_set && !self.editor.on).and_then(|s| self.views.get(&s.id)).and_then(|v| crate::layout::model::presets::by_name(v.0)));
         let forced = forced.or_else(|| (self.config.card.focus && live_set && !self.editor.on).then(|| crate::layout::model::presets::by_name("Focus")).flatten());
+        let auto = forced.is_none() && shown.is_some() && self.config.layout_mode == config::LayoutMode::Auto;
         let layout = match (forced, shown) {
             (Some(p), _) => p.get(tier).clone(),
-            (None, Some(sess)) if self.config.layout_mode == config::LayoutMode::Auto => crate::layout::auto::live(sess, tier),
+            (None, Some(sess)) if self.config.layout_mode == config::LayoutMode::Auto => crate::layout::auto::live(sess, tier, self.lead_of(sess)),
             _ => set.get(tier).clone(),
         };
         let editing = self.editor.on && self.pager.current != Page::Overview;
@@ -1133,6 +1208,13 @@ impl eframe::App for CardApp {
             (id, items, active)
         });
         let cheer = self.cheer.as_ref().filter(|(id, _)| self.current_session_id().as_deref() == Some(id)).map(|(_, at)| now - at);
+        let spot = match shown {
+            Some(s) if auto && tier == TierId::Compact && !editing => {
+                let fade = motion_on && fx.tweens;
+                self.spot_state(&s.id, fade)
+            }
+            _ => None,
+        };
         let mut d = Draw { ui, p: ui.painter().with_clip_rect(rect), t, m: &mut self.motion, accent, preview: false, mascot: self.config.motion.mascot };
         if slide != 0.0 {
             d.p.multiply_opacity(1.0 - slide.abs() / (rect.width() * 0.18) * 0.7);
@@ -1145,7 +1227,7 @@ impl eframe::App for CardApp {
                     _ => None,
                 };
                 let attention = !editing && self.config.smart.attention_view && session.is_some_and(|x| !self.pager.snoozed(&x.id));
-                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer, mascot_scale: self.config.motion.mascot_scale, mascot_tint: mascot_tint(&self.config, accent), minions: self.config.motion.minions, attention, expanded: self.expanded, details: self.config.smart.show_details };
+                let view = View { snap: &snap, session, tier, layout: &layout, mascot: self.config.motion.mascot, cheer, mascot_scale: self.config.motion.mascot_scale, mascot_tint: mascot_tint(&self.config, accent), minions: self.config.motion.minions, attention, expanded: self.expanded, details: self.config.smart.show_details, spot: spot.as_ref() };
                 render::page(&mut d, page_rect, &view, bottom_reserve)
             }
         };
@@ -1239,7 +1321,17 @@ impl eframe::App for CardApp {
                 self.pager.snooze(&id);
                 self.expanded = false;
             }
-            Some(Click::Expand) => self.expanded = !self.expanded,
+            Some(Click::Expand) => {
+                self.expanded = !self.expanded;
+                if let Some(s) = self.current_session_id().and_then(|id| self.snapshot().sessions.iter().find(|s| s.id == id).map(|s| (id, crate::layout::relevance::has_plan(s)))) {
+                    self.engine.chose(&s.0, if s.1 { crate::layout::relevance::Section::Plan } else { crate::layout::relevance::Section::Now });
+                }
+            }
+            Some(Click::Pin(sec)) => {
+                if let Some(id) = self.current_session_id() {
+                    self.engine.toggle_pin(&id, sec);
+                }
+            }
             None => {}
         }
         if let Some((id, pick)) = view_pick {
@@ -1297,6 +1389,7 @@ impl eframe::App for CardApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.engine.save();
         if self.dirty_since.is_some() {
             self.save_card_fields();
         }

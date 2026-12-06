@@ -3,6 +3,7 @@
 //! several run, failures show when there are any.
 
 use super::model::{Cell, Comp, Header, Height, Row, TierId, TierLayout};
+use super::relevance::{has_plan, Section};
 use crate::data::model::Session;
 
 fn one(h: Height, c: Comp) -> Row {
@@ -19,11 +20,35 @@ pub fn compact() -> TierLayout {
     TierLayout { header, rows: vec![one(Height::Px(18.0), Comp::File)], priority: vec![Comp::File] }
 }
 
-pub fn live(s: &Session, tier: TierId) -> TierLayout {
+/// The component of the lead section goes first, so it is the last to be dropped.
+fn lead_first(mut p: Vec<Comp>, lead: Section) -> Vec<Comp> {
+    let own = match lead {
+        Section::Plan => Comp::Plan,
+        Section::Now => Comp::Now,
+        Section::File => Comp::File,
+        Section::Agents => Comp::Squad,
+        Section::Errors => Comp::Errors,
+        Section::Context => Comp::ContextForecast,
+        Section::Limits => Comp::Limits,
+        Section::Time => Comp::Pace,
+        Section::Git => Comp::Git,
+    };
+    if let Some(i) = p.iter().position(|c| *c == own).or_else(|| p.iter().position(|c| Section::of(*c) == Some(lead))) {
+        let c = p.remove(i);
+        p.insert(0, c);
+    }
+    p
+}
+
+/// `lead` is the section that matters most right now (`relevance`); it picks
+/// who gets the main cell and what the card keeps when space runs out.
+pub fn live(s: &Session, tier: TierId, lead: Section) -> TierLayout {
     use Comp::*;
     let live = &s.live;
-    let plan = live.steps.len() >= 2;
+    let plan = has_plan(s);
     let running = live.agents.iter().filter(|a| a.is_live).count();
+    // Subagents take the main cell from the plan while they are what's changing.
+    let agents_lead = lead == Section::Agents && running >= 2;
     let any_agents = !live.agents.is_empty();
     let failed = live.errors > 0;
     let quiet = Header { now_line: false, ..Header::default() };
@@ -33,15 +58,18 @@ pub fn live(s: &Session, tier: TierId) -> TierLayout {
         // runs now (the now-line), and the file it's on.
         TierId::Compact => return compact(),
         TierId::Small => {
-            let main = if plan { Plan } else if running >= 2 { Squad } else { Activity };
+            let main = if plan && !agents_lead { Plan } else if running >= 2 { Squad } else { Activity };
             (
                 vec![one(Height::Px(22.0), Now), one(Height::Px(20.0), File), one(fill, main), Row::new(Height::Px(34.0), vec![Cell::one(LimitsCompact, 1.0, false), Cell::one(SystemMini, 1.0, false)])],
                 vec![Now, main, File],
             )
         }
         TierId::Medium => {
-            let side = if running >= 2 { Squad } else if any_agents { Agents } else { Buddy };
-            let main = if plan { Plan } else { Activity };
+            let (main, side) = if agents_lead {
+                (Squad, if plan { Plan } else { Activity })
+            } else {
+                (if plan { Plan } else { Activity }, if running >= 2 { Squad } else if any_agents { Agents } else { Buddy })
+            };
             let note = if failed { Errors } else { Files };
             (
                 vec![one(Height::Px(22.0), Stats), one(Height::Px(22.0), Now), framed(fill, &[(main, 1.5), (side, 1.0)]), framed(Height::Px(118.0), &[(WorkMix, 1.15), (note, 1.0), (Limits, 1.0)])],
@@ -49,10 +77,13 @@ pub fn live(s: &Session, tier: TierId) -> TierLayout {
             )
         }
         TierId::Large => {
-            let main = if plan { Plan } else { Activity };
-            let second = if running >= 1 { Squad } else if plan { Activity } else { Timeline };
+            let (main, second) = if agents_lead {
+                (Squad, if plan { Plan } else { Activity })
+            } else {
+                (if plan { Plan } else { Activity }, if running >= 1 { Squad } else if plan { Activity } else { Timeline })
+            };
             let note = if failed { Errors } else { Files };
-            let last = if live.ctx.percent > 60.0 { ContextForecast } else { System };
+            let last = if live.ctx.percent > 60.0 || lead == Section::Context { ContextForecast } else { System };
             (
                 vec![
                     one(Height::Px(22.0), Stats),
@@ -64,7 +95,7 @@ pub fn live(s: &Session, tier: TierId) -> TierLayout {
             )
         }
     };
-    TierLayout { header: quiet, rows, priority }
+    TierLayout { header: quiet, rows, priority: lead_first(priority, lead) }
 }
 
 #[cfg(test)]
@@ -85,20 +116,31 @@ mod tests {
 
     #[test]
     fn a_plan_leads_and_activity_steps_back() {
-        let l = live(&session(4, 0, 0), TierId::Medium);
+        let l = live(&session(4, 0, 0), TierId::Medium, Section::Plan);
         assert_eq!(l.ordered()[0], Comp::Plan);
         assert!(l.items().contains(&Comp::Now) && !l.items().contains(&Comp::Activity));
     }
 
     #[test]
     fn subagents_and_failures_get_room() {
-        let l = live(&session(0, 3, 2), TierId::Medium);
+        let l = live(&session(0, 3, 2), TierId::Medium, Section::Agents);
         assert!(l.items().contains(&Comp::Squad) && l.items().contains(&Comp::Errors) && l.items().contains(&Comp::Activity));
-        let small = live(&session(0, 3, 0), TierId::Small);
+        let small = live(&session(0, 3, 0), TierId::Small, Section::Agents);
         assert!(small.items().contains(&Comp::Squad));
-        let c = live(&session(5, 0, 0), TierId::Compact);
+        let c = live(&session(5, 0, 0), TierId::Compact, Section::Plan);
         assert!(c.items() == vec![Comp::File] && c.header.now_line && c.header.clock, "compact: the file, with the now-line in the header");
-        let s = live(&session(0, 0, 0), TierId::Small);
+        let s = live(&session(0, 0, 0), TierId::Small, Section::Now);
         assert!(s.ordered().iter().position(|x| *x == Comp::File) > s.ordered().iter().position(|x| *x == Comp::Now), "the file gives way before what runs now");
+    }
+
+    #[test]
+    fn the_lead_decides_the_main_cell_and_goes_last_to_drop() {
+        let s = session(5, 3, 0);
+        let plan = live(&s, TierId::Medium, Section::Plan);
+        let squad = live(&s, TierId::Medium, Section::Agents);
+        assert_eq!(plan.ordered()[0], Comp::Plan);
+        assert_eq!(squad.ordered()[0], Comp::Squad, "subagents lead while they are what changes");
+        assert!(squad.items().contains(&Comp::Plan), "the plan moves to the side, not away");
+        assert_eq!(live(&session(0, 0, 0), TierId::Medium, Section::Now).ordered()[0], Comp::Now);
     }
 }

@@ -8,7 +8,7 @@ use lucide_icons::Icon as LucideIcon;
 
 use super::theme::{font, kind, DONE};
 use super::widgets::track::Mood;
-use super::widgets::{charts, idle, lists, numbers, panel, progress, row_hover, runs, text, tile, track, Draw};
+use super::widgets::{charts, icon, idle, lists, numbers, panel, progress, row_hover, runs, text, tile, track, Draw};
 use crate::config::Mascot;
 use crate::data::model::{clock, duration, Live, Session, Source, Status};
 use crate::data::Snapshot;
@@ -55,6 +55,8 @@ pub struct View<'a> {
     pub expanded: bool,
     /// Show commands and questions, not just the tool's name.
     pub details: bool,
+    /// Compact, Auto layout: the spotlight line (`None`: the layout's own last row).
+    pub spot: Option<&'a super::spotlight::State>,
 }
 
 /// Something the person clicked that the window has to act on.
@@ -63,6 +65,8 @@ pub enum Click {
     Page(String),
     Snooze(String),
     Expand,
+    /// Pin (or unpin) a section in the compact spotlight.
+    Pin(crate::layout::relevance::Section),
 }
 
 fn source_icon(source: Source) -> LucideIcon {
@@ -139,6 +143,13 @@ pub fn page(d: &mut Draw, rect: Rect, v: &View, bottom_reserve: f32) -> (Option<
     d.m.drawn = Default::default();
     for (ri, row_rect) in rows(area, &v.layout.rows, s.gap, &rank) {
         d.m.drawn.rows.push((ri, row_rect));
+        // Compact + Auto: the first row is the spotlight, not a fixed component.
+        if let (Some(st), 0) = (v.spot, ri) {
+            if let Some(c) = super::spotlight::draw(d, row_rect, st, |d, r, sec| spot_line(d, r, sec, v, live, &s)) {
+                click = Some(c);
+            }
+            continue;
+        }
         let row = &v.layout.rows[ri];
         // Too narrow for every cell: the least important give way.
         let cell_rank: Vec<usize> = row.cells.iter().map(|c| c.items.iter().map(|x| rank(*x)).min().unwrap_or(usize::MAX)).collect();
@@ -415,6 +426,41 @@ fn aside(c: Comp, v: &View, live: &Live) -> Option<String> {
 
 fn no_session(d: &Draw, r: Rect) {
     super::widgets::label(&d.p, r.left(), r.top() + 10.0, "Shows while a session runs", font(11.5, false), d.t.muted_fg, r.width());
+}
+
+/// One section as a single line, for the compact spotlight.
+fn spot_line(d: &mut Draw, r: Rect, sec: crate::layout::relevance::Section, v: &View, live: &Live, s: &Scale) {
+    use crate::layout::relevance::Section;
+    let y = r.top() + r.height().min(20.0) / 2.0;
+    let dots = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match sec {
+        Section::Plan => {
+            let (n, done) = (live.steps.len(), live.done_count());
+            let left = dots(n - done.min(n), "step left", "steps left");
+            icon(&d.p, Pos2::new(r.left() + 7.0, y), LucideIcon::ListChecks, 13.0, DONE);
+            runs(&d.p, Pos2::new(r.left() + 20.0, y - 8.0), &[(&format!("{done} of {n} done"), font(12.5, true), d.t.fg), (&format!("  {left}"), font(12.0, false), d.t.muted_fg)], r.width() - 20.0);
+        }
+        Section::Agents => {
+            let live_agents: Vec<_> = live.agents.iter().filter(|a| a.is_live).collect();
+            let failed = live.agents.iter().filter(|a| a.is_failed).count();
+            let kinds = live_agents.iter().take(2).map(|a| a.kind.as_str()).collect::<Vec<_>>().join(", ");
+            let head = if live_agents.is_empty() { dots(live.agents.len(), "subagent finished", "subagents finished") } else { format!("{} running", live_agents.len()) };
+            let tail = if failed > 0 { format!("  {failed} failed") } else if kinds.is_empty() { String::new() } else { format!("  {kinds}") };
+            icon(&d.p, Pos2::new(r.left() + 7.0, y), LucideIcon::Bot, 13.0, d.t.chart[1]);
+            runs(&d.p, Pos2::new(r.left() + 20.0, y - 8.0), &[(&head, font(12.5, true), d.t.fg), (&tail, font(12.0, false), if failed > 0 { d.t.destructive } else { d.t.muted_fg })], r.width() - 20.0);
+        }
+        Section::Context => {
+            let c = super::theme::meter(live.ctx.percent, &d.t);
+            icon(&d.p, Pos2::new(r.left() + 7.0, y), LucideIcon::Gauge, 13.0, c);
+            let used = format!("  {} of {}", crate::data::model::tokens(live.ctx.tokens), crate::data::model::tokens(live.ctx.window));
+            runs(&d.p, Pos2::new(r.left() + 20.0, y - 8.0), &[(&format!("Context {:.0}%", live.ctx.percent), font(12.5, true), c), (&used, font(12.0, false), d.t.muted_fg)], r.width() - 20.0);
+        }
+        _ => {
+            if let Some(c) = sec.comp() {
+                component(d, c, r, v, live, s, false);
+            }
+        }
+    }
 }
 
 /// Draws one component into `r`.

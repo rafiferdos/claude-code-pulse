@@ -381,6 +381,20 @@ pub fn system_dark() -> bool {
     ok.is_ok() && data == 0
 }
 
+/// The Windows build number (e.g. 26100), or 0 if it can't be read.
+pub fn build_number() -> u32 {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let key = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let value = wide("CurrentBuildNumber");
+    let mut buf = [0u16; 16];
+    let mut size = (buf.len() * 2) as u32;
+    let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
+    if ok.is_err() {
+        return 0;
+    }
+    String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().parse().unwrap_or(0)
+}
+
 /// The exe's icon, large and small.
 pub fn app_icons() -> (windows::Win32::UI::WindowsAndMessaging::HICON, windows::Win32::UI::WindowsAndMessaging::HICON) {
     use windows::Win32::UI::Shell::ExtractIconExW;

@@ -2,6 +2,7 @@
 //! animated, data), each with the size that keeps it useful.
 
 use super::model::TierId;
+use super::relevance::PLAN_MIN;
 use crate::data::model::{Session, Status};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +58,7 @@ pub fn top3(s: &Session, limits: f32, now_ms: u64) -> [Suggestion; 3] {
 
     let productive = if g.needs_you {
         pick(Lane::Productive, "Glance", "Waiting on you: who and what, at a glance".into())
-    } else if g.steps >= 3 {
+    } else if g.steps >= PLAN_MIN {
         pick(Lane::Productive, "Plan first", format!("{} steps in the plan", g.steps))
     } else if g.acts >= 8 {
         pick(Lane::Productive, "Ticker", format!("{} actions so far, no plan", g.acts))

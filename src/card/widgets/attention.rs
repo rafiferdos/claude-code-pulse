@@ -57,7 +57,9 @@ fn button(d: &mut Draw, left: Pos2, h: f32, key: &str, glyph: LucideIcon, label_
             d.t.surface
         }
         None => {
-            d.p.rect_filled(rect, CornerRadius::same(R_MD), d.t.muted.gamma_multiply(0.6 + 0.4 * hover));
+            if !crate::card::glass::surface(&d.p, rect, R_MD as f32, d.t.muted, crate::card::glass::Kind::Chip) {
+                d.p.rect_filled(rect, CornerRadius::same(R_MD), d.t.muted.gamma_multiply(0.6 + 0.4 * hover));
+            }
             d.p.rect_stroke(rect, CornerRadius::same(R_MD), Stroke::new(1.0, d.t.ring.gamma_multiply(0.35)), eframe::egui::StrokeKind::Inside);
             d.t.fg
         }
